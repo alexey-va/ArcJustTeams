@@ -47,7 +47,6 @@ internal class TeamNameplateRuntime(
     private val packets = PaperPacketDisplays(plugin, "clan-nameplates", nativeWork)
     private val options = teamNameplateOptions()
     private val displays = TeamNameplateDisplayReadiness(PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options))
-    private val nativeVisibility = NativePaperNameplateVisibilityPolicy(options)
     private var renderer: PaperPlayerNameplates? = null
     private var refresh: CompletableFuture<Unit>? = null
     private var refreshFailureReported = false
@@ -57,12 +56,9 @@ internal class TeamNameplateRuntime(
 
     init {
         try {
-            val visibility = PaperNameplateVisibilityPolicy { viewer, target ->
-                nativeVisibility.canView(viewer, target) && mayShowOrdinaryNameplate(plugin, target)
-            }
             // One multiline passenger follows the client's player pose without independent teleports.
             renderer = PaperPlayerNameplates.openViewerScoped(
-                plugin, registry, options, scheduler, displays, visibility,
+                plugin, registry, options, scheduler, displays, teamNameplateVisibility(plugin, options),
                 PaperNameplateViewerContent { viewer, target, common -> rows.forViewer(viewer, common, policy.evaluate(viewer, target)) },
             )
             plugin.server.pluginManager.registerEvents(this, plugin)
@@ -217,6 +213,13 @@ internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplat
     private fun publish(playerId: UUID) {
         if (playerId in capturedTargets && shown[playerId]?.isNotEmpty() == true) ready.add(playerId)
         else ready.remove(playerId)
+    }
+}
+
+internal fun teamNameplateVisibility(plugin: Plugin, options: PaperNameplateOptions): PaperNameplateVisibilityPolicy {
+    val native = NativePaperNameplateVisibilityPolicy(options)
+    return PaperNameplateVisibilityPolicy { viewer, target ->
+        viewer.vehicle != target && native.canView(viewer, target) && mayShowOrdinaryNameplate(plugin, target)
     }
 }
 

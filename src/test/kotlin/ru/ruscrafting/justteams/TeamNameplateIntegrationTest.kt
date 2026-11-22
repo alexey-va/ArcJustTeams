@@ -11,7 +11,6 @@ import ru.arc.paper.api.ArcNameplateClaim
 import ru.arc.paper.nameplate.PaperNameplateDisplay
 import ru.arc.paper.nameplate.PaperNameplateDisplayFactory
 import ru.arc.paper.nameplate.PaperNameplateViewerContent
-import ru.arc.paper.nameplate.PaperNameplateVisibilityPolicy
 import ru.arc.paper.nameplate.PaperPlayerNameplates
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.paper.testing.RecordingPaperNameplateDisplayFactory
@@ -45,8 +44,8 @@ class TeamNameplateIntegrationTest {
             readiness.captured(target.uniqueId, true)
             assertFalse(readiness.ownsIdentity(target.uniqueId), "Capture alone must leave the native nickname visible")
             val scheduler = TestTaskScheduler()
-            val visibility = PaperNameplateVisibilityPolicy { viewer, subject -> viewer != subject && mayShowOrdinaryNameplate(plugin, subject) }
             val options = teamNameplateOptions()
+            val visibility = teamNameplateVisibility(plugin, options.copy(requireLineOfSight = false))
             PaperPlayerNameplates.openViewerScoped(
                 plugin, registry, options, scheduler, readiness, visibility,
                 PaperNameplateViewerContent { viewer, subject, common ->
@@ -75,6 +74,17 @@ class TeamNameplateIntegrationTest {
                 assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId), displays.records.single { !it.closed }.shownTo)
                 assertTrue(allowedPlate.closed)
                 assertTrue(readiness.ownsIdentity(target.uniqueId), "Retiring one variant must retain ownership of the shown variant")
+
+                val sharedPlate = displays.records.single { !it.closed }
+                assertTrue(target.addPassenger(clanmate))
+                renderer.refreshNow()
+                assertEquals(setOf(stranger.uniqueId), sharedPlate.shownTo)
+                assertTrue(visibility.canView(clanmate, stranger), "The rider can still see another player's plate")
+                assertTrue(visibility.canView(target, clanmate), "The carrier can still see the rider's plate")
+                assertTrue(target.removePassenger(clanmate))
+                renderer.refreshNow()
+                assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId), sharedPlate.shownTo)
+                assertEquals(1, sharedPlate.showCalls.count { it == stranger.uniqueId })
 
                 rows.common(target, null).forEach { registry.upsert(target.uniqueId, it) }
                 renderer.refreshNow()
