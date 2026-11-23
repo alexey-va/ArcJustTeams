@@ -42,8 +42,8 @@ class DungeonPartyCoordinatorTest {
             val tasks = LifecycleTaskScope(scheduler)
             DungeonPartyCoordinator(plugin, gateway, tasks, null, plugin.logger, { _, _ -> }).use { coordinator ->
                 try {
-                    assertTrue(coordinator.gather(leader, initial))
-                    assertTrue(coordinator.gather(leader, initial))
+                    assertTrue(coordinator.gather(leader, initial) { error("Unexpected preparation failure") })
+                    assertTrue(coordinator.gather(leader, initial) { error("Unexpected preparation failure") })
                     assertEquals(emptyList<ByteArray>(), sent)
                     verify(exactly = 1) { gateway.membersAsync(raw) }
                     members.complete(listOf(
@@ -54,6 +54,35 @@ class DungeonPartyCoordinatorTest {
                     assertEquals(1, sent.size)
                     assertEquals(listOf(leaderId, retained), DungeonPartyGatherRequest.decode(sent.single()).memberIds)
                 } finally { tasks.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `preparation failure only notifies the latest coalesced gather`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("PartyPreparationFailure")
+            val leader = paper.addPlayer("Leader")
+            val team = partyTeam(Any(), leader.uniqueId, setOf(leader.uniqueId))
+            val members = CompletableFuture<List<TeamMemberSnapshot>>()
+            val gateway = mockk<JustTeamsGateway> {
+                every { membersAsync(team.raw) } returns members
+                every { team(leader.uniqueId) } returns team
+            }
+            val scheduler = TestTaskScheduler()
+            val failures = mutableListOf<String>()
+            LifecycleTaskScope(scheduler).use { tasks ->
+                DungeonPartyCoordinator(plugin, gateway, tasks, null, plugin.logger, { _, _ ->
+                    error("Preparation failure was reported as an arrival")
+                }).use { coordinator ->
+                    assertTrue(coordinator.gather(leader, team) { failures += "first" })
+                    assertTrue(coordinator.gather(leader, team) { failures += "latest" })
+                    members.completeExceptionally(IllegalStateException("Preparation failed"))
+                    scheduler.tick()
+
+                    assertEquals(listOf("latest"), failures)
+                    verify(exactly = 1) { gateway.membersAsync(team.raw) }
+                }
             }
         }
     }
@@ -75,7 +104,7 @@ class DungeonPartyCoordinatorTest {
             val tasks = LifecycleTaskScope(scheduler)
             val coordinator = DungeonPartyCoordinator(plugin, gateway, tasks, null, plugin.logger, { _, _ -> })
             try {
-                assertTrue(coordinator.gather(leader, team))
+                assertTrue(coordinator.gather(leader, team) { error("Gather already closed") })
                 coordinator.close()
                 members.complete(emptyList())
                 scheduler.tick()

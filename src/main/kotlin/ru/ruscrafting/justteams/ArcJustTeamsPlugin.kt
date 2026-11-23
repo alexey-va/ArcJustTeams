@@ -83,7 +83,7 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
             tasks = tasks,
             eliteMobs = eliteMobsParty,
             logger = logger,
-            onResult = { player, result -> activeDialogs.showDungeonPartyResult(player, result) },
+            onArrival = { player, result -> activeDialogs.showDungeonPartyArrival(player, result) },
         ))
         activeDialogs = TeamDialogs(dialogRuntime, texts, teams, lands, landReconciler, tasks, minimum, dungeonParties, nativeWork, worker)
         dialogs = activeDialogs

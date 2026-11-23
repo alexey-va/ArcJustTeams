@@ -134,6 +134,84 @@ class DialogVisitGenerationRuntimeTest {
         }
     }
 
+    @Test
+    fun `verified arrivals and the quest fallback can open again after close`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val player = spyk(paper.addPlayer("TeamArrival"))
+            val playerId = player.uniqueId
+            every { player.closeDialog() } just Runs
+            every { player.isOnline } returns true
+            val connection = mockk<PlayerGameConnection> { every { this@mockk.player } returns player }
+            val plugin = paper.createSimplePlugin("TeamArrivalTest")
+            val screens = mutableListOf<PaperDialogScreen>()
+            lateinit var registration: Any
+            val runtime = runtimeWithPresenter(plugin) { screen, registered ->
+                screens += screen
+                registration = registered
+            }
+            val texts = mockk<Texts>()
+            every { texts.get(any(), any(), any()) } answers { Component.text(secondArg<String>()) }
+            val team = mockk<TeamSnapshot>(relaxed = true)
+            val teams = mockk<JustTeamsGateway> {
+                every { team(playerId) } returns team
+                every { elevated(team, playerId) } returns true
+            }
+            val dungeonParties = mockk<DungeonPartyCoordinator>()
+            lateinit var preparationFailed: () -> Unit
+            every { dungeonParties.gather(player, team, any()) } answers {
+                preparationFailed = thirdArg<() -> Unit>()
+                true
+            }
+
+            fun click(id: String) {
+                runtime.onCustomClick(mockk<PlayerCustomClickEvent> {
+                    every { commonConnection } returns connection
+                    every { identifier } returns Key.key(registrationKey(registration, id, "teamarrivaltest"))
+                    every { dialogResponseView } returns null
+                })
+            }
+
+            runtime.use {
+                LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                    val dialogs = TeamDialogs(runtime, texts, teams, null, null, tasks, 2, dungeonParties,
+                        ru.arc.core.BudgetedTaskQueue(tasks), mockk(relaxed = true))
+                    dialogs.begin(player)
+                    assertEquals("arcjustteams.root", screens.lastOrNull()?.id)
+                    click("quests")
+                    assertEquals("arcjustteams.quests", screens.last().id)
+                    click("back")
+                    assertEquals("arcjustteams.root", screens.last().id)
+
+                    click("dungeons")
+                    click("gather")
+                    assertEquals("arcjustteams.dungeons", screens.last().id)
+                    val beforeFailure = screens.size
+                    preparationFailed()
+                    assertEquals(beforeFailure + 1, screens.size)
+
+                    click("gather")
+                    runtime.close(player)
+                    val beforeArrival = screens.size
+
+                    dialogs.showDungeonPartyArrival(player, DungeonPartyResult(listOf(playerId), 0))
+                    assertEquals(beforeArrival + 1, screens.size)
+                    assertEquals("arcjustteams.dungeons", screens.last().id)
+                    preparationFailed()
+                    assertEquals(beforeArrival + 1, screens.size)
+                    runtime.close(player)
+
+                    repeat(2) {
+                        val beforeQuests = screens.size
+                        dialogs.openQuests(player)
+                        assertEquals(beforeQuests + 1, screens.size)
+                        assertEquals("arcjustteams.quests", screens.last().id)
+                        click("back")
+                    }
+                }
+            }
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun runtimeWithPresenter(
         plugin: org.bukkit.plugin.Plugin,

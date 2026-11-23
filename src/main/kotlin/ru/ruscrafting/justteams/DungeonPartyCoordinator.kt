@@ -24,10 +24,10 @@ internal class DungeonPartyCoordinator(
     private val tasks: LifecycleTaskScope,
     private val eliteMobs: EliteMobsPartyBridge?,
     private val logger: Logger,
-    private val onResult: (Player, DungeonPartyResult) -> Unit,
+    private val onArrival: (Player, DungeonPartyResult) -> Unit,
 ) : PluginMessageListener, AutoCloseable {
     private var closed = false
-    private val gathering = mutableSetOf<UUID>()
+    private val gathering = mutableMapOf<UUID, () -> Unit>()
     private val completed = object : LinkedHashMap<UUID, Unit>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<UUID, Unit>?): Boolean = size > 128
     }
@@ -37,16 +37,16 @@ internal class DungeonPartyCoordinator(
         plugin.server.messenger.registerIncomingPluginChannel(plugin, DungeonPartyGatherArrival.CHANNEL, this)
     }
 
-    fun gather(leader: Player, team: TeamSnapshot): Boolean {
+    fun gather(leader: Player, team: TeamSnapshot, onPreparationFailure: () -> Unit): Boolean {
         if (closed || !leader.isOnline || leader.uniqueId !in team.memberIds) return false
-        if (!gathering.add(leader.uniqueId)) return true
+        if (gathering.put(leader.uniqueId, onPreparationFailure) != null) return true
         teams.membersAsync(team.raw).whenCompleteSync(tasks) { members, failure ->
-            gathering.remove(leader.uniqueId)
+            val preparationFailed = gathering.remove(leader.uniqueId) ?: return@whenCompleteSync
             if (closed || !leader.isOnline) return@whenCompleteSync
             val current = teams.team(leader.uniqueId)
             if (failure != null || current?.id != team.id || leader.uniqueId !in current.memberIds) {
                 if (failure != null) logger.warning("Could not prepare dungeon party candidates: ${failure.message}")
-                onResult(leader, DungeonPartyResult(emptyList(), 0, unavailable = true))
+                preparationFailed()
                 return@whenCompleteSync
             }
             val candidates = listOf(leader.uniqueId) + members.orEmpty().asSequence()
@@ -86,20 +86,20 @@ internal class DungeonPartyCoordinator(
         val leader = Bukkit.getPlayer(arrival.leaderId) ?: return
         val team = teams.team(leader.uniqueId)
         if (team == null || leader.uniqueId !in team.memberIds) {
-            onResult(leader, DungeonPartyResult(emptyList(), arrival.memberIds.size, unavailable = true))
+            onArrival(leader, DungeonPartyResult(emptyList(), arrival.memberIds.size, unavailable = true))
             return
         }
         val localMembers = arrival.memberIds.mapNotNull(Bukkit::getPlayer)
             .filter { member -> teams.team(member.uniqueId)?.id == team.id }
         val bridge = eliteMobs
         if (bridge == null) {
-            onResult(leader, DungeonPartyResult(emptyList(), localMembers.size, unavailable = true))
+            onArrival(leader, DungeonPartyResult(emptyList(), localMembers.size, unavailable = true))
             return
         }
         val assembly = runCatching { bridge.assemble(leader, localMembers) }
             .getOrElse { failure ->
                 logger.warning("EliteMobs party assembly failed: ${failure.message}")
-                onResult(leader, DungeonPartyResult(emptyList(), localMembers.size, unavailable = true))
+                onArrival(leader, DungeonPartyResult(emptyList(), localMembers.size, unavailable = true))
                 return
             }
         val ready = assembly.memberIds.filter(team.memberIds::contains)
@@ -108,8 +108,8 @@ internal class DungeonPartyCoordinator(
             skipped = (arrival.memberIds.toSet() - ready.toSet()).size,
             unavailable = !assembly.ready,
         )
-        ready.mapNotNull(Bukkit::getPlayer).forEach { onResult(it, result) }
-        if (leader.uniqueId !in ready) onResult(leader, result)
+        ready.mapNotNull(Bukkit::getPlayer).forEach { onArrival(it, result) }
+        if (leader.uniqueId !in ready) onArrival(leader, result)
     }
 
     override fun close() {

@@ -581,8 +581,15 @@ internal class TeamDialogs(
                     when {
                         fresh?.id != team.id -> open(player, "members.changed")
                         !teams.elevated(fresh, player.uniqueId) -> openDungeons(player)
-                        dungeonParties.gather(player, fresh) -> openDungeons(player, "dungeons.gathering")
-                        else -> openDungeons(player, "dungeons.unavailable")
+                        else -> {
+                            openDungeons(player, "dungeons.gathering")
+                            val generation = visitGeneration(player)
+                            val token = generation.current()
+                            val gathering = dungeonParties.gather(player, fresh) {
+                                generation.ifCurrent(token) { openDungeons(player, "dungeons.unavailable") }
+                            }
+                            if (!gathering) openDungeons(player, "dungeons.unavailable")
+                        }
                     }
                 }
             } else {
@@ -594,7 +601,8 @@ internal class TeamDialogs(
         ), reopen = { openDungeons(player) })
     }
 
-    fun showDungeonPartyResult(player: Player, result: DungeonPartyResult) {
+    fun showDungeonPartyArrival(player: Player, result: DungeonPartyResult) {
+        runtime.beginFlow(player)
         val notice = when {
             result.unavailable -> "dungeons.unavailable"
             result.skipped > 0 -> "dungeons.ready-partial"
@@ -828,6 +836,7 @@ internal class TeamDialogs(
 
     internal fun openQuests(player: Player) {
         if (ClanQuestMembershipBridge.openQuests(player)) return
+        runtime.beginFlow(player)
         show(player, PaperDialogScreen(
             id = "arcjustteams.quests", title = texts.get(player, "quests.title"),
             body = listOf(DialogTextLayout.modelBody(texts.get(player, "quests.unavailable"))),
