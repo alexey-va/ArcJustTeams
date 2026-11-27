@@ -1,7 +1,7 @@
 # ArcJustTeams
 
 - This is a standalone addon. Never patch or access justTeams storage directly.
-- The runtime contract is justTeams 2.6.7 (`c5c866d276de01e723035aaecead8a4c6d5fe01dca00c1228c4b200f7f8637c5`). Keep its integration behind `JustTeamsGateway` because the public source tag is stale.
+- Keep the justTeams integration behind `JustTeamsGateway`. Buff editing supports the verified 2.8.1 (`e8e420c69ef41cc8c775ed2b0c4ad1fc73b6e2af115fffc59713a3a545f946a8`) and 2.8.5 (`f0efb901dcb2ccd9558ff470d8ca2b66c5c4c60b56b1a37f12d303c45084815b`) runtime contracts.
 - Player-facing navigation uses Paper Dialog through ARC Core. Keep Russian and English locale keys in parity.
 - EliteMobs 10.8 party calls stay behind the one-time cached `EliteMobsPartyBridge` until upstream issue #217 provides a result-based API. Never reflect into ARC or arc-core classes.
 - Lands links are owner-selected and additive. Never remove land members automatically.

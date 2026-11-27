@@ -21,7 +21,7 @@ import ru.arc.core.BudgetedTaskQueue
 import java.util.logging.Level
 
 /**
- * Exact justTeams 2.8.1 boundary. A headless native menu runs the existing action;
+ * A headless native justTeams menu runs the existing action;
  * its null viewer makes ClickContext.refresh return without opening an inventory.
  * A fixed-pool epoch fences native task return before the next addon mutation.
  * Completion observes selection after that fence, not SQL success or durability.
@@ -30,6 +30,7 @@ internal class JustTeamsBuffBridge private constructor(
     private val plugin: Any,
     private val nativeWork: BudgetedTaskQueue,
     private val fenceTimeoutMillis: Long,
+    members: NativeMembers,
     type: (String) -> Class<*>,
 ) : AutoCloseable {
     private val pluginType = type("eu.kotori.justTeams.JustTeams")
@@ -40,7 +41,7 @@ internal class JustTeamsBuffBridge private constructor(
     private val contextType = type("eu.kotori.justapi.gui.ClickContext")
     private val teamManagerGetter = pluginType.getMethod("getTeamManager")
     private val taskRunnerGetter = pluginType.getMethod("getTaskRunner")
-    private val nativeExecutor = taskRunnerGetter.returnType.getDeclaredField("asyncExecutor").also {
+    private val nativeExecutor = taskRunnerGetter.returnType.getDeclaredField(members.asyncExecutor).also {
         require(it.type == ExecutorService::class.java)
         it.isAccessible = true
     }
@@ -50,11 +51,11 @@ internal class JustTeamsBuffBridge private constructor(
     private val buffManagerGetter = pluginType.getMethod("getTeamBuffManager")
     private val teamManagerType = teamManagerGetter.returnType
     private val buffManagerType = buffManagerGetter.returnType
-    private val cacheLock = teamManagerType.getDeclaredField("cacheLock").also {
+    private val cacheLock = teamManagerType.getDeclaredField(members.cacheLock).also {
         require(it.type == Any::class.java)
         it.isAccessible = true
     }
-    private val teamNameCache = teamManagerType.getDeclaredField("teamNameCache").also {
+    private val teamNameCache = teamManagerType.getDeclaredField(members.teamNameCache).also {
         require(it.type == Map::class.java)
         it.isAccessible = true
     }
@@ -72,7 +73,7 @@ internal class JustTeamsBuffBridge private constructor(
     private val menuConstructor = menuType.getConstructor(pluginType, Player::class.java, teamType)
     private val contextConstructor = contextType.getConstructor(Player::class.java, Int::class.javaPrimitiveType!!,
         ClickType::class.java, menuBaseType, ItemStack::class.java)
-    private val toggle = menuType.getDeclaredMethod("toggle", contextType, buffType).also {
+    private val toggle = menuType.getDeclaredMethod(members.toggle, contextType, buffType).also {
         require(it.returnType == Void.TYPE)
         it.isAccessible = true
     }
@@ -339,19 +340,33 @@ internal class JustTeamsBuffBridge private constructor(
         }
     }
 
+    private data class NativeMembers(
+        val asyncExecutor: String,
+        val cacheLock: String,
+        val teamNameCache: String,
+        val toggle: String,
+    )
+
     companion object {
         fun load(plugin: Any, nativeWork: BudgetedTaskQueue): JustTeamsBuffBridge? = runCatching {
-            @Suppress("DEPRECATION")
-            require((plugin as Plugin).description.version == "2.8.1") { "Supported justTeams version is 2.8.1" }
             bind(plugin, nativeWork) { Class.forName(it, false, plugin.javaClass.classLoader) }
         }.onFailure { failure ->
             Bukkit.getLogger().log(Level.WARNING,
-                "ArcJustTeams buff editing disabled: unsupported justTeams 2.8.1 integration contract", failure)
+                "ArcJustTeams buff editing disabled: unsupported justTeams integration contract", failure)
         }.getOrNull()
 
         /** Resolver seam tests descriptors with neutral classes and an actual Java executor. */
         internal fun bind(plugin: Any, nativeWork: BudgetedTaskQueue, fenceTimeoutMillis: Long = 1_000,
-            type: (String) -> Class<*>): JustTeamsBuffBridge = JustTeamsBuffBridge(plugin, nativeWork, fenceTimeoutMillis, type)
+            type: (String) -> Class<*>): JustTeamsBuffBridge {
+            @Suppress("DEPRECATION")
+            val version = (plugin as Plugin).description.version
+            val members = when (version) {
+                "2.8.1" -> NativeMembers("asyncExecutor", "cacheLock", "teamNameCache", "toggle")
+                "2.8.5" -> NativeMembers("e", "q", "f", "a")
+                else -> throw IllegalArgumentException("Unsupported justTeams version $version")
+            }
+            return JustTeamsBuffBridge(plugin, nativeWork, fenceTimeoutMillis, members, type)
+        }
 
         private fun method(owner: Class<*>, name: String, result: Class<*>, vararg arguments: Class<*>): Method =
             owner.getMethod(name, *arguments).also { require(it.returnType == result) { "Unsupported ${owner.name}#$name return type" } }

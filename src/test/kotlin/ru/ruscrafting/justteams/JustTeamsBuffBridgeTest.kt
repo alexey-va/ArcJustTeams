@@ -57,6 +57,20 @@ class JustTeamsBuffBridgeTest {
     }
 
     @Test
+    fun `2_8_5 binds obfuscated members and runs the native action behind its cache guard`() {
+        withBuffFixture(version = "2.8.5") { fixture ->
+            assertEquals(BuffAttempt.ENABLED, fixture.attempt("haste", true, 100))
+            assertEquals(100L, fixture.probe.charged.get())
+            assertEquals(setOf("haste"), fixture.probe.persisted.get())
+            assertEquals(0, fixture.probe.openCalls.get())
+
+            fixture.manager.uncacheTeamName()
+            assertEquals(BuffAttempt.UNAVAILABLE, fixture.attempt("haste", false, 100))
+            assertEquals(1, fixture.probe.toggleCalls.get())
+        }
+    }
+
+    @Test
     fun `fresh identity membership rights quote availability limit and points guard native invocation`() {
         withBuffFixture { fixture ->
             assertEquals(BuffAttempt.CHANGED, fixture.attempt("haste", true, 100, teamId = 8))
@@ -219,8 +233,10 @@ class JustTeamsBuffBridgeTest {
         withBuffFixture { fixture ->
             fixture.probe.mutate = false
             assertEquals(BuffAttempt.FAILED, fixture.attempt("haste", true, 100))
+            val supported = fixture.plugin.description
             every { fixture.plugin.description } returns PluginDescriptionFile("justTeams", "2.8.2", "Native")
             assertNull(JustTeamsBuffBridge.load(fixture.plugin, fixture.queue))
+            every { fixture.plugin.description } returns supported
             assertFailsWith<NoSuchMethodException> {
                 JustTeamsBuffBridge.bind(fixture.plugin, fixture.queue) { name ->
                     if (name == "eu.kotori.justapi.gui.ClickContext") Any::class.java else fixture.type(name)
@@ -257,9 +273,10 @@ private fun MockBukkitTestRuntime.untilBuff(done: () -> Boolean) {
     assertTrue(done(), "Native buff stage did not complete within five seconds")
 }
 
-private fun withBuffFixture(fenceTimeoutMillis: Long = 1_000, bind: Boolean = true, test: (BuffFixture) -> Unit) {
+private fun withBuffFixture(fenceTimeoutMillis: Long = 1_000, bind: Boolean = true, version: String = "2.8.1",
+    test: (BuffFixture) -> Unit) {
     MockBukkitTestRuntime.open().use { paper ->
-        val fixture = BuffFixture(paper, fenceTimeoutMillis)
+        val fixture = BuffFixture(paper, fenceTimeoutMillis, version)
         val pluginManager = mockk<PluginManager> { every { getPlugin("justTeams") } returns fixture.plugin }
         mockkStatic(Bukkit::class)
         every { Bukkit.getPluginManager() } returns pluginManager
@@ -272,23 +289,24 @@ private fun withBuffFixture(fenceTimeoutMillis: Long = 1_000, bind: Boolean = tr
     }
 }
 
-private class BuffFixture(val paper: MockBukkitTestRuntime, private val fenceTimeoutMillis: Long) : AutoCloseable {
+private class BuffFixture(val paper: MockBukkitTestRuntime, private val fenceTimeoutMillis: Long, version: String) :
+    AutoCloseable {
     private val owner = paper.createSimplePlugin("BuffQueueTest")
     val player = paper.addPlayer("BuffOwner")
     val team = BuffNativeTeam(player.uniqueId)
-    val manager = BuffNativeTeamManager(team)
+    val manager = BuffNativeTeamManager(team, version)
     val buffs = BuffNativeBuffManager()
     val probe = BuffNativeProbe()
     val executor = ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
         { runnable -> Thread(runnable, "native-buff-test").also { it.isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
-    val runner = BuffNativeTaskRunner(executor)
+    val runner = BuffNativeTaskRunner(executor, version)
     val plugin = mockk<BuffNativePlugin> {
         every { getTeamManager() } returns manager
         every { getTeamUpgradeManager() } returns Any()
         every { getTeamBuffManager() } returns buffs
         every { getTaskRunner() } returns runner
         every { getProbe() } returns probe
-        every { description } returns PluginDescriptionFile("justTeams", "2.8.1", "Native")
+        every { description } returns PluginDescriptionFile("justTeams", version, "Native")
     }
     private val tasks = LifecycleTaskScope(BukkitTaskScheduler(owner))
     val queue = BudgetedTaskQueue(tasks)
@@ -352,24 +370,31 @@ open class BuffNativePlugin : JavaPlugin() {
     open fun getProbe(): BuffNativeProbe = error("Test stub")
 }
 
-class BuffNativeTaskRunner(private val asyncExecutor: ExecutorService) {
-    fun runAsync(job: Runnable) { asyncExecutor.execute { try { job.run() } catch (_: Throwable) { } } }
+class BuffNativeTaskRunner(private val executor: ExecutorService, version: String) {
+    private val asyncExecutor = executor.takeIf { version == "2.8.1" }
+    private val e = executor.takeIf { version == "2.8.5" }
+    fun runAsync(job: Runnable) { executor.execute { try { job.run() } catch (_: Throwable) { } } }
+    fun shutdown() { executor.shutdown() }
 }
 
-class BuffNativeTeamManager(team: BuffNativeTeam) {
-    private val cacheLock: Any = Any()
-    private val teamNameCache: MutableMap<String, BuffNativeTeam> = mutableMapOf("clan" to team)
+class BuffNativeTeamManager(team: BuffNativeTeam, version: String) {
+    private val lock = Any()
+    private val names = mutableMapOf("clan" to team)
+    private val cacheLock = lock.takeIf { version == "2.8.1" }
+    private val q = lock.takeIf { version == "2.8.5" }
+    private val teamNameCache = names.takeIf { version == "2.8.1" }
+    private val f = names.takeIf { version == "2.8.5" }
     private val playerTeams = mutableMapOf(team.playerId to team)
     fun getPlayerTeamCached(id: UUID): BuffNativeTeam? = playerTeams[id]
-    fun link(id: UUID, team: BuffNativeTeam) = synchronized(cacheLock) {
+    fun link(id: UUID, team: BuffNativeTeam) = synchronized(lock) {
         playerTeams[id] = team
-        teamNameCache[team.getId().toString()] = team
+        names[team.getId().toString()] = team
         team.members += id
     }
-    fun uncacheTeamName() = synchronized(cacheLock) { teamNameCache.clear() }
+    fun uncacheTeamName() = synchronized(lock) { names.clear() }
     fun assertNativeLookupCannotReachStorage(team: BuffNativeTeam) {
-        assertTrue(Thread.holdsLock(cacheLock))
-        assertTrue(teamNameCache.values.any { it === team })
+        assertTrue(Thread.holdsLock(lock))
+        assertTrue(names.values.any { it === team })
     }
 }
 
@@ -434,6 +459,14 @@ class BuffNativeMenu(private val plugin: BuffNativePlugin, viewer: Player?, priv
     BuffNativeBaseMenu(viewer, plugin.getProbe()) {
     init { assertNull(viewer) }
     private fun toggle(context: BuffNativeClick, buff: BuffNativeDef) {
+        assertEquals("2.8.1", plugin.description.version)
+        performToggle(context, buff)
+    }
+    private fun a(context: BuffNativeClick, buff: BuffNativeDef) {
+        assertEquals("2.8.5", plugin.description.version)
+        performToggle(context, buff)
+    }
+    private fun performToggle(context: BuffNativeClick, buff: BuffNativeDef) {
         assertTrue(Bukkit.isPrimaryThread())
         plugin.getTeamManager().assertNativeLookupCannotReachStorage(team)
         val probe = plugin.getProbe()
@@ -460,10 +493,7 @@ class BuffNativeMenu(private val plugin: BuffNativePlugin, viewer: Player?, priv
             plugin.getTaskRunner().runAsync { save?.pause(); probe.persisted.set(snapshot) }
         }
         context.refresh()
-        if (probe.shutdownAfterToggle) {
-            val field = BuffNativeTaskRunner::class.java.getDeclaredField("asyncExecutor").also { it.isAccessible = true }
-            (field.get(plugin.getTaskRunner()) as ExecutorService).shutdown()
-        }
+        if (probe.shutdownAfterToggle) plugin.getTaskRunner().shutdown()
     }
 }
 
