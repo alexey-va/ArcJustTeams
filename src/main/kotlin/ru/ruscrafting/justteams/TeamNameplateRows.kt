@@ -31,15 +31,32 @@ internal class TeamNameplateRows(private val texts: Texts, private val identity:
         ))))
     }
 
-    fun forViewer(viewer: Player, common: Component, pvp: TeamPvpState): Component = common
-        .append(Component.text(" · ", TextColor.color(0xe8dfd2)))
-        .append(singleLine(texts.get(viewer, pvp.localeKey)))
+    // Viewers of a target share one immutable snapshot. Never cache the PvP decision or a Player.
+    private var lastCommon: Component? = null
+    private var lastLocale: String? = null
+    private var lastDefault: String? = null
+    private val variants = arrayOfNulls<Component>(TeamPvpState.entries.size)
+
+    fun forViewer(viewer: Player, common: Component, pvp: TeamPvpState): Component {
+        val locale = texts.clientLocale(viewer)
+        val fallback = texts.defaultLocale
+        if (lastCommon !== common || lastLocale != locale || lastDefault != fallback) {
+            variants.fill(null)
+            lastCommon = common
+            lastLocale = locale
+            lastDefault = fallback
+        }
+        return variants[pvp.ordinal] ?: common.append(SEPARATOR)
+            .append(singleLine(texts.get(viewer, pvp.localeKey)))
+            .also { variants[pvp.ordinal] = it }
+    }
 
     companion object {
         const val OWNER = "arcjustteams"
         val RANK = NameplateLayerKey(OWNER, "rank")
         val IDENTITY = NameplateLayerKey(OWNER, "identity")
         val HEALTH = NameplateLayerKey(OWNER, "health")
+        private val SEPARATOR = Component.text(" · ", TextColor.color(0xe8dfd2))
         private val plainText = PlainTextComponentSerializer.plainText()
         private val rowControls = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]")
 

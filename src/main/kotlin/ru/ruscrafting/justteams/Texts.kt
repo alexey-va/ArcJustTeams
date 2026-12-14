@@ -11,6 +11,10 @@ import ru.arc.text.LocalizedMiniMessage
 
 internal class Texts(private val plugin: JavaPlugin) {
     private val renderer: LocalizedMiniMessage
+    val defaultLocale: String get() = plugin.config.getString("locale.default", "ru") ?: "ru"
+
+    fun clientLocale(player: Player): String? =
+        if (plugin.config.getBoolean("locale.use-client-locale", false)) player.locale().toLanguageTag() else null
 
     init {
         val catalogs = listOf("ru", "en").associateWith { locale ->
@@ -20,15 +24,12 @@ internal class Texts(private val plugin: JavaPlugin) {
             config.mergeMissingFromBundled(path)
             ConfigLocaleCatalog(config)
         }
-        renderer = LocalizedMiniMessage(catalogs, defaultLocale = {
-            plugin.config.getString("locale.default", "ru") ?: "ru"
-        })
+        renderer = LocalizedMiniMessage(catalogs, defaultLocale = { defaultLocale })
     }
 
     fun get(player: Player, key: String, values: Map<String, Any> = emptyMap()): Component {
         val components = values.mapValues { (_, value) -> if (value is Component) value else renderer.literal(value) }
-        val locale = if (plugin.config.getBoolean("locale.use-client-locale", false)) player.locale().toLanguageTag() else null
-        return renderer.render(key, locale, components)
+        return renderer.render(key, clientLocale(player), components)
             .decoration(TextDecoration.ITALIC, false)
     }
 

@@ -5,10 +5,39 @@ import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import ru.arc.nameplate.PlayerNameplateRegistry
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 class TeamNameplateRowsTest {
+    @Test
+    fun `a shared variant follows client language, fallback, PvP state and the current snapshot`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ArcJustTeamsVariants")
+            plugin.saveDefaultConfig()
+            val lang = plugin.dataFolder.resolve("lang").also { it.mkdirs() }
+            for (locale in listOf("ru", "en")) {
+                lang.resolve("$locale.yml").writeText("nameplate:\n  pvp-allowed: '$locale'\n  pvp-clan: 'clan'\n")
+            }
+            val rows = TeamNameplateRows(Texts(plugin)) { error("No identity needed for a viewer") }
+            val common = Component.text("Target")
+            val viewer = paper.addPlayer("Viewer").apply { setLocale(Locale.US) }
+            val other = paper.addPlayer("Other")
+            val first = rows.forViewer(viewer, common, TeamPvpState.ALLOWED)
+            assertEquals("Target · ru", plain(first))
+            assertSame(first, rows.forViewer(other, common, TeamPvpState.ALLOWED))
+            plugin.config.set("locale.use-client-locale", true)
+            assertEquals("Target · en", plain(rows.forViewer(viewer, common, TeamPvpState.ALLOWED)))
+            viewer.setLocale(Locale.GERMAN)
+            assertEquals("Target · ru", plain(rows.forViewer(viewer, common, TeamPvpState.ALLOWED)))
+            plugin.config.set("locale.default", "en")
+            assertEquals("Target · en", plain(rows.forViewer(viewer, common, TeamPvpState.ALLOWED)))
+            assertEquals("Target · clan", plain(rows.forViewer(viewer, common, TeamPvpState.CLAN)))
+            assertEquals("New · clan", plain(rows.forViewer(viewer, Component.text("New"), TeamPvpState.CLAN)))
+        }
+    }
+
     @Test
     fun `three rows keep rank above clan and real nickname and viewer scoped PvP below`() {
         MockBukkitTestRuntime.open().use { paper ->

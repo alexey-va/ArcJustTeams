@@ -102,7 +102,7 @@ private class AllySuggestionsFixture(private val paper: MockBukkitTestRuntime) :
         every { teams.elevated(any(), player.uniqueId) } returns true
         every { teams.teamName(any()) } answers { "Clan ${firstArg<Int>()}" }
         every { teams.browseTeamsAsync() } answers { CompletableFuture.completedFuture(catalog) }
-        every { runtime.open(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+        every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
         dialogs = TeamDialogs(runtime, texts, teams, null, null, tasks, 2,
             mockk(relaxed = true), nativeWork, worker)
     }

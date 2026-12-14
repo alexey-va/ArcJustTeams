@@ -57,7 +57,7 @@ internal class TeamNameplateRuntime(
     init {
         try {
             // One multiline passenger follows the client's player pose without independent teleports.
-            renderer = PaperPlayerNameplates.openViewerScoped(
+            renderer = PaperPlayerNameplates.openNearbyViewerScoped(
                 plugin, registry, options, scheduler, displays, teamNameplateVisibility(plugin, options),
                 PaperNameplateViewerContent { viewer, target, common -> rows.forViewer(viewer, common, policy.evaluate(viewer, target)) },
             )

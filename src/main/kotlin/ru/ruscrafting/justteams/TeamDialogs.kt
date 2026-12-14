@@ -964,7 +964,7 @@ internal class TeamDialogs(
             body = screen.body + DialogTextLayout.modelBody(texts.get(player, "pending")),
             buttons = emptyList(),
         ) else screen
-        runtime.open(player, presented, reopen, {
+        runtime.openInFlow(player, presented, reopen, {
             generation.invalidate()
             visitGenerations.remove(player.uniqueId, generation)
         }, presented.exitButton?.closeDialogBeforeAction == true)

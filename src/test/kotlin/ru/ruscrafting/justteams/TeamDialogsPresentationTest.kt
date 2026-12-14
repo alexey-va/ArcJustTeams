@@ -38,7 +38,7 @@ class TeamDialogsPresentationTest {
             )
             val screens = mutableListOf<PaperDialogScreen>()
             val runtime = mockk<PaperDialogRuntime>(relaxed = true)
-            every { runtime.open(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+            every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
             LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
                 val dialogs = TeamDialogs(runtime, texts, teams, lands, null, tasks, 2,
                     mockk(relaxed = true), BudgetedTaskQueue(tasks), mockk(relaxed = true))

@@ -46,7 +46,7 @@ class TeamNameplateIntegrationTest {
             val scheduler = TestTaskScheduler()
             val options = teamNameplateOptions()
             val visibility = teamNameplateVisibility(plugin, options.copy(requireLineOfSight = false))
-            PaperPlayerNameplates.openViewerScoped(
+            PaperPlayerNameplates.openNearbyViewerScoped(
                 plugin, registry, options, scheduler, readiness, visibility,
                 PaperNameplateViewerContent { viewer, subject, common ->
                     assertEquals(target.uniqueId, subject.uniqueId)
@@ -85,6 +85,20 @@ class TeamNameplateIntegrationTest {
                 renderer.refreshNow()
                 assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId), sharedPlate.shownTo)
                 assertEquals(1, sharedPlate.showCalls.count { it == stranger.uniqueId })
+
+                val origin = target.location
+                assertTrue(stranger.teleport(origin.clone().add(32.0, 0.0, 0.0)))
+                renderer.refreshNow()
+                assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId), sharedPlate.shownTo)
+                assertTrue(stranger.teleport(origin.clone().add(32.01, 0.0, 0.0)))
+                renderer.refreshNow()
+                assertEquals(setOf(clanmate.uniqueId), sharedPlate.shownTo)
+                assertTrue(stranger.teleport(org.bukkit.Location(paper.addSimpleWorld("other"), origin.x, origin.y, origin.z)))
+                renderer.refreshNow()
+                assertEquals(setOf(clanmate.uniqueId), sharedPlate.shownTo)
+                assertTrue(stranger.teleport(origin))
+                renderer.refreshNow()
+                assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId), sharedPlate.shownTo)
 
                 rows.common(target, null).forEach { registry.upsert(target.uniqueId, it) }
                 renderer.refreshNow()

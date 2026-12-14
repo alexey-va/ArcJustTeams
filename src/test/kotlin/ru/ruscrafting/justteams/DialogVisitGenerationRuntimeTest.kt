@@ -42,7 +42,7 @@ class DialogVisitGenerationRuntimeTest {
             runtime.use { runtime ->
                 fun render(pendingScreen: Boolean = false) {
                     generation.advance()
-                    runtime.open(player, PaperDialogScreen(
+                    runtime.openInFlow(player, PaperDialogScreen(
                         id = "pending", title = Component.text("Pending"),
                         buttons = if (pendingScreen) emptyList() else listOf(
                             PaperDialogButton(PaperDialogActionId.of("wait"), Component.text("Wait")) {
