@@ -89,25 +89,20 @@ internal class TeamNameplateRuntime(
         displays.retainTargets(ids)
         (registry.targetIds() - ids).forEach(registry::clearTarget)
         val pending = players.iterator()
+        var firstFailure: Exception? = null
         refresh = nativeWork.submit({ !closed }) {
             if (!pending.hasNext()) return@submit true
             val player = pending.next()
             if (player.isOnline) {
-                try {
-                    val owner = nameplateOwner(plugin, player.uniqueId)
-                    if (owner == NameplateOwner.ORDINARY) captureRows(player)
-                    displays.captured(player.uniqueId, owner)
-                } catch (failure: Throwable) {
-                    registry.clearTarget(player.uniqueId)
-                    displays.captured(player.uniqueId, NameplateOwner.NATIVE)
-                    throw failure
-                }
+                val failure = displays.capture(plugin, registry, player, ::captureRows)
+                if (firstFailure == null) firstFailure = failure
             } else displays.forget(player.uniqueId)
             !pending.hasNext()
-        }.whenComplete { _, failure ->
+        }.whenComplete { _, queueFailure ->
+            val failure = queueFailure ?: firstFailure
             if (!closed && failure != null && !refreshFailureReported) {
                 refreshFailureReported = true
-                plugin.logger.log(Level.WARNING, "Clan nameplate capture failed; previous rows will be retried", failure)
+                plugin.logger.log(Level.WARNING, "Clan nameplate capture failed. Retrying on the next pass.", failure)
             } else if (failure == null) refreshFailureReported = false
         }
     }
@@ -161,6 +156,26 @@ internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplat
     fun ownsIdentity(playerId: UUID): Boolean = playerId in ready
 
     fun showsOrdinary(playerId: UUID): Boolean = capturedTargets[playerId] == NameplateOwner.ORDINARY
+
+    /** A malformed prefix must not prevent later players from claiming or returning their plates. */
+    fun capture(
+        plugin: Plugin,
+        registry: PlayerNameplateRegistry,
+        player: Player,
+        captureRows: (Player) -> Unit,
+    ): Exception? {
+        val id = player.uniqueId
+        return try {
+            val owner = nameplateOwner(plugin, id)
+            if (owner == NameplateOwner.ORDINARY) captureRows(player)
+            captured(id, owner)
+            null
+        } catch (failure: Exception) {
+            registry.clearTarget(id)
+            captured(id, NameplateOwner.NATIVE)
+            failure
+        }
+    }
 
     fun captured(playerId: UUID, owner: NameplateOwner) {
         capturedTargets[playerId] = owner

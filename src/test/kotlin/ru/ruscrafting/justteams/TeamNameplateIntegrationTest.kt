@@ -25,6 +25,33 @@ import kotlin.test.assertTrue
 
 class TeamNameplateIntegrationTest {
     @Test
+    fun `one rejected prefix cannot block the next players replacement or release`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ArcJustTeamsIntegration")
+            val broken = paper.addPlayer("Broken")
+            val target = paper.addPlayer("Seated")
+            val displays = TeamNameplateDisplayReadiness(RecordingPaperNameplateDisplayFactory())
+            val registry = PlayerNameplateRegistry(512, 3, 160)
+            var placed = true
+            paper.server.servicesManager.register(
+                ArcNameplateClaim::class.java, ArcNameplateClaim { placed && it == target.uniqueId },
+                paper.createSimplePlugin("ArcOrigin"), ServicePriority.Normal,
+            )
+            repeat(2) {
+                val failures = listOf(broken, target).mapNotNull { player ->
+                    displays.capture(plugin, registry, player) { check(it !== broken) { "Rejected prefix" } }
+                }
+                assertEquals("Rejected prefix", failures.single().message)
+                assertFalse(displays.showsOrdinary(broken.uniqueId))
+                assertFalse(displays.ownsIdentity(broken.uniqueId))
+                assertEquals(placed, displays.ownsIdentity(target.uniqueId))
+                assertEquals(!placed, displays.showsOrdinary(target.uniqueId))
+                placed = false
+            }
+        }
+    }
+
+    @Test
     fun `each viewer sees one complete plate and only a shown Origin replacement keeps the native tag hidden`() {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ArcJustTeamsIntegration")

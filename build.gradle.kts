@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.3.37"
+version = "0.3.38"
 description = "Native team hub and Lands/EliteMobs bridge for justTeams"
 
 repositories {
