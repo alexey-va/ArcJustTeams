@@ -39,8 +39,9 @@ and ? when the ARC query is unavailable. Other combat listeners may still veto
 a hit; the icon reflects the native and ARC checks. The rank comes from the
 LuckPerms prefix; the real nickname is literal white text. AFK is omitted.
 The ops TAB configuration hides its native identity only on Spawn/Survival
-when `%arcjustteams_nameplate_ready%` reports ownership for that target. Event
-claims and unavailable capture restore the native identity. Source-backed
+when `%arcjustteams_nameplate_ready%` reports ownership for that target. The pillory
+keeps that tag hidden while ArcOrigin shows the nickname on its public notice.
+Event claims and unavailable capture restore the native identity. Source-backed
 previews do not establish client appearance.
 
 The complete display follows the native nickname's world anchor with one-tick

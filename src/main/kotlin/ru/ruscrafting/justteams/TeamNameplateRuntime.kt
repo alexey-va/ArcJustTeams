@@ -58,7 +58,7 @@ internal class TeamNameplateRuntime(
         try {
             // One multiline passenger follows the client's player pose without independent teleports.
             renderer = PaperPlayerNameplates.openNearbyViewerScoped(
-                plugin, registry, options, scheduler, displays, teamNameplateVisibility(plugin, options),
+                plugin, registry, options, scheduler, displays, teamNameplateVisibility(displays, options),
                 PaperNameplateViewerContent { viewer, target, common -> rows.forViewer(viewer, common, policy.evaluate(viewer, target)) },
             )
             plugin.server.pluginManager.registerEvents(this, plugin)
@@ -94,16 +94,12 @@ internal class TeamNameplateRuntime(
             val player = pending.next()
             if (player.isOnline) {
                 try {
-                    val current = rows.common(player, teams.nameplateTeam(player.uniqueId))
-                    if (current.none { it.key == TeamNameplateRows.RANK }) registry.remove(player.uniqueId, TeamNameplateRows.RANK)
-                    current.forEach { row ->
-                        val result = registry.upsert(player.uniqueId, row)
-                        check(result !is NameplateUpsertResult.Rejected) { "Clan nameplate ${row.key.value} rejected: $result" }
-                    }
-                    displays.captured(player.uniqueId, mayShowOrdinaryNameplate(plugin, player))
+                    val owner = nameplateOwner(plugin, player.uniqueId)
+                    if (owner == NameplateOwner.ORDINARY) captureRows(player)
+                    displays.captured(player.uniqueId, owner)
                 } catch (failure: Throwable) {
                     registry.clearTarget(player.uniqueId)
-                    displays.captured(player.uniqueId, false)
+                    displays.captured(player.uniqueId, NameplateOwner.NATIVE)
                     throw failure
                 }
             } else displays.forget(player.uniqueId)
@@ -113,6 +109,15 @@ internal class TeamNameplateRuntime(
                 refreshFailureReported = true
                 plugin.logger.log(Level.WARNING, "Clan nameplate capture failed; previous rows will be retried", failure)
             } else if (failure == null) refreshFailureReported = false
+        }
+    }
+
+    private fun captureRows(player: Player) {
+        val current = rows.common(player, teams.nameplateTeam(player.uniqueId))
+        if (current.none { it.key == TeamNameplateRows.RANK }) registry.remove(player.uniqueId, TeamNameplateRows.RANK)
+        current.forEach { row ->
+            val result = registry.upsert(player.uniqueId, row)
+            check(result !is NameplateUpsertResult.Rejected) { "Clan nameplate ${row.key.value} rejected: $result" }
         }
     }
 
@@ -146,17 +151,19 @@ internal class TeamNameplateRuntime(
     }
 }
 
-/** Publishes identity ownership only after capture and a successful display show, all on the main thread. */
+/** All viewers and TAB use the same main-thread decision for each target. */
 internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplateDisplayFactory) : PaperNameplateDisplayFactory {
-    private val capturedTargets = hashSetOf<UUID>()
+    private val capturedTargets = hashMapOf<UUID, NameplateOwner>()
     private val shown = mutableMapOf<UUID, MutableSet<PaperNameplateDisplay>>()
     private val ready = ConcurrentHashMap.newKeySet<UUID>()
 
     /** The only asynchronous entry point; it never inspects Bukkit or mutable renderer state. */
     fun ownsIdentity(playerId: UUID): Boolean = playerId in ready
 
-    fun captured(playerId: UUID, eligible: Boolean) {
-        if (eligible) capturedTargets.add(playerId) else capturedTargets.remove(playerId)
+    fun showsOrdinary(playerId: UUID): Boolean = capturedTargets[playerId] == NameplateOwner.ORDINARY
+
+    fun captured(playerId: UUID, owner: NameplateOwner) {
+        capturedTargets[playerId] = owner
         publish(playerId)
     }
 
@@ -167,7 +174,7 @@ internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplat
     }
 
     fun retainTargets(playerIds: Set<UUID>) {
-        ((capturedTargets + shown.keys) - playerIds).forEach(::forget)
+        ((capturedTargets.keys + shown.keys) - playerIds).forEach(::forget)
     }
 
     fun clear() {
@@ -211,23 +218,41 @@ internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplat
     }
 
     private fun publish(playerId: UUID) {
-        if (playerId in capturedTargets && shown[playerId]?.isNotEmpty() == true) ready.add(playerId)
-        else ready.remove(playerId)
+        val hasIdentity = when (capturedTargets[playerId]) {
+            NameplateOwner.ORIGIN -> true
+            NameplateOwner.ORDINARY -> !shown[playerId].isNullOrEmpty()
+            NameplateOwner.NATIVE, null -> false
+        }
+        if (hasIdentity) ready.add(playerId) else ready.remove(playerId)
     }
 }
 
-internal fun teamNameplateVisibility(plugin: Plugin, options: PaperNameplateOptions): PaperNameplateVisibilityPolicy {
+internal fun teamNameplateVisibility(
+    displays: TeamNameplateDisplayReadiness,
+    options: PaperNameplateOptions,
+): PaperNameplateVisibilityPolicy {
     val native = NativePaperNameplateVisibilityPolicy(options)
     return PaperNameplateVisibilityPolicy { viewer, target ->
-        viewer.vehicle != target && native.canView(viewer, target) && mayShowOrdinaryNameplate(plugin, target)
+        displays.showsOrdinary(target.uniqueId) && viewer.vehicle != target && native.canView(viewer, target)
     }
 }
 
-/** Fail closed while an installed ArcEvents generation has not published its ownership contract. */
-internal fun mayShowOrdinaryNameplate(plugin: Plugin, target: Player): Boolean {
-    val claims = plugin.server.servicesManager.getRegistrations(ArcNameplateClaim::class.java)
-    if (plugin.server.pluginManager.isPluginEnabled("ArcEvents") && claims.none { it.plugin.name == "ArcEvents" }) return false
-    return claims.none { it.provider.owns(target.uniqueId) }
+internal enum class NameplateOwner { ORDINARY, ORIGIN, NATIVE }
+
+/** Only ArcOrigin claims an already shown replacement. Other modes keep TAB's native fallback. */
+internal fun nameplateOwner(plugin: Plugin, targetId: UUID): NameplateOwner {
+    var eventsRegistered = false
+    var claimed = false
+    for (claim in plugin.server.servicesManager.getRegistrations(ArcNameplateClaim::class.java)) {
+        val source = claim.plugin.name
+        if (source == "ArcEvents") eventsRegistered = true
+        if (!claim.provider.owns(targetId)) continue
+        if (source == "ArcOrigin") return NameplateOwner.ORIGIN
+        claimed = true
+    }
+    // Keep ordinary plates suppressed through ArcEvents startup and shutdown gaps.
+    if (claimed || (!eventsRegistered && plugin.server.pluginManager.isPluginEnabled("ArcEvents"))) return NameplateOwner.NATIVE
+    return NameplateOwner.ORDINARY
 }
 
 /**

@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 
 class TeamNameplateIntegrationTest {
     @Test
-    fun `each viewer sees one complete display and an event claim removes the entire plate`() {
+    fun `each viewer sees one complete plate and only a shown Origin replacement keeps the native tag hidden`() {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ArcJustTeamsIntegration")
             plugin.saveDefaultConfig()
@@ -41,11 +41,12 @@ class TeamNameplateIntegrationTest {
             rows.common(target, team).forEach { registry.upsert(target.uniqueId, it) }
             val displays = RecordingPaperNameplateDisplayFactory()
             val readiness = TeamNameplateDisplayReadiness(displays)
-            readiness.captured(target.uniqueId, true)
+            fun capture() = readiness.captured(target.uniqueId, nameplateOwner(plugin, target.uniqueId))
+            capture()
             assertFalse(readiness.ownsIdentity(target.uniqueId), "Capture alone must leave the native nickname visible")
             val scheduler = TestTaskScheduler()
             val options = teamNameplateOptions()
-            val visibility = teamNameplateVisibility(plugin, options.copy(requireLineOfSight = false))
+            val visibility = teamNameplateVisibility(readiness, options.copy(requireLineOfSight = false))
             PaperPlayerNameplates.openNearbyViewerScoped(
                 plugin, registry, options, scheduler, readiness, visibility,
                 PaperNameplateViewerContent { viewer, subject, common ->
@@ -76,6 +77,8 @@ class TeamNameplateIntegrationTest {
                 assertTrue(readiness.ownsIdentity(target.uniqueId), "Retiring one variant must retain ownership of the shown variant")
 
                 val sharedPlate = displays.records.single { !it.closed }
+                readiness.captured(clanmate.uniqueId, NameplateOwner.ORDINARY)
+                readiness.captured(stranger.uniqueId, NameplateOwner.ORDINARY)
                 assertTrue(target.addPassenger(clanmate))
                 renderer.refreshNow()
                 assertEquals(setOf(stranger.uniqueId), sharedPlate.shownTo)
@@ -105,9 +108,39 @@ class TeamNameplateIntegrationTest {
                 assertEquals(1, renderer.activeDisplayCount)
                 assertEquals("\uE29C\nAtyamova\n20/20 ❤ · ⛨", plain(displays.records.single { !it.closed }.contents.last()))
 
+                val pillory = paper.createSimplePlugin("ArcOrigin")
+                var placed = true
+                var reads = 0
+                val replacement = ArcNameplateClaim {
+                    reads++
+                    placed && it == target.uniqueId
+                }
+                paper.server.servicesManager.register(ArcNameplateClaim::class.java, replacement, pillory, ServicePriority.Normal)
+                capture()
+                renderer.refreshNow()
+                assertEquals(0, renderer.activeDisplayCount)
+                assertTrue(displays.records.all { it.closed })
+                assertTrue(readiness.ownsIdentity(target.uniqueId), "Retiring the ordinary plate must not reveal a second nickname")
+                assertTrue(visibility.canView(clanmate, stranger))
+                val newcomer = paper.addPlayer("Newcomer")
+                assertTrue(newcomer.teleport(origin))
+                assertFalse(visibility.canView(newcomer, target))
+                renderer.refreshNow()
+                assertEquals(0, renderer.activeDisplayCount)
+                assertEquals(1, reads, "All viewers share the captured claim")
+
+                placed = false
+                capture()
+                assertFalse(readiness.ownsIdentity(target.uniqueId), "Release falls back to native until the ordinary plate is shown")
+                renderer.refreshNow()
+                assertTrue(readiness.ownsIdentity(target.uniqueId))
+                assertEquals(setOf(clanmate.uniqueId, stranger.uniqueId, newcomer.uniqueId),
+                    displays.records.filterNot { it.closed }.flatMap { it.shownTo }.toSet())
+
                 val events = paper.createSimplePlugin("ArcEvents")
                 val claim = ArcNameplateClaim { it == target.uniqueId }
                 paper.server.servicesManager.register(ArcNameplateClaim::class.java, claim, events, ServicePriority.Normal)
+                capture()
                 renderer.refreshNow()
                 assertEquals(0, renderer.activeDisplayCount)
                 assertTrue(displays.records.all { it.closed })
@@ -140,7 +173,7 @@ class TeamNameplateIntegrationTest {
                     }
                 }
             })
-            readiness.captured(target.uniqueId, true)
+            readiness.captured(target.uniqueId, NameplateOwner.ORDINARY)
             assertFailsWith<IllegalStateException> { readiness.create(target, Component.text("Target")) }
             assertFalse(readiness.ownsIdentity(target.uniqueId))
 
@@ -153,9 +186,9 @@ class TeamNameplateIntegrationTest {
             failShow = false
             display.show(viewer)
             assertTrue(readiness.ownsIdentity(target.uniqueId))
-            readiness.captured(target.uniqueId, false)
+            readiness.captured(target.uniqueId, NameplateOwner.NATIVE)
             assertFalse(readiness.ownsIdentity(target.uniqueId), "Capture failure or event ownership revokes readiness")
-            readiness.captured(target.uniqueId, true)
+            readiness.captured(target.uniqueId, NameplateOwner.ORDINARY)
             assertTrue(readiness.ownsIdentity(target.uniqueId), "A previously shown valid surface survives capture recovery")
 
             failShow = true
