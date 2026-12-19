@@ -9,20 +9,28 @@ import me.angeschossen.lands.api.applicationframework.util.ULID
 import me.angeschossen.lands.api.land.Land
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
+import org.bukkit.OfflinePlayer
+import org.bukkit.Server
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.java.JavaPlugin
+import org.junit.jupiter.api.io.TempDir
 import ru.arc.core.BoundedAsyncExecutor
 import ru.arc.core.BudgetedTaskQueue
 import ru.arc.core.BukkitTaskScheduler
 import ru.arc.core.LifecycleTaskScope
+import ru.arc.paper.player.PaperOfflinePlayerData
 import ru.arc.paper.testing.MockBukkitTestRuntime
+import java.io.DataOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,6 +38,59 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TeamSqlThreadingTest {
+    @Test
+    fun `roster resolves uncached names from level player data after migration`(@TempDir level: Path) {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("OfflineRoster")
+            val online = paper.addPlayer("OnlineMember")
+            val migrated = UUID.randomUUID()
+            val missing = UUID.fromString("ffff0000-0000-0000-0000-000000000001")
+            val team = SqlNativeTeam(linkedSetOf(missing, migrated, online.uniqueId))
+            val nativePlugin = mockk<SqlNativePlugin> {
+                every { getTeamManager() } returns SqlNativeTeamManager(team)
+                every { getTeamUpgradeManager() } returns Any()
+                every { getTeamBuffManager() } returns null
+            }
+            val pluginManager = mockk<PluginManager> { every { getPlugin("justTeams") } returns nativePlugin }
+            val server = mockk<Server>(moreInterfaces = arrayOf(TeamLevelDirectory::class))
+            every { server.isPrimaryThread } returns true
+            every { (server as TeamLevelDirectory).getLevelDirectory() } returns level
+            // MockBukkit creates a random name for an unknown UUID. Paper can return a cache miss.
+            val unknown = mockk<OfflinePlayer> {
+                every { playerProfile } returns mockk { every { name } returns null }
+            }
+            val current = Files.createDirectories(level.resolve("players/data"))
+            val legacy = Files.createDirectories(level.resolve("playerdata"))
+            writePlayerName(current, migrated, "ArchivedMember")
+            writePlayerName(current, online.uniqueId, "StaleOnlineName")
+            writePlayerName(legacy, migrated, "StaleLegacyName")
+            writePlayerName(legacy, missing, "LegacyOnlyName")
+
+            mockkStatic(Bukkit::class)
+            try {
+                every { Bukkit.getPluginManager() } returns pluginManager
+                every { Bukkit.getOfflinePlayer(migrated) } returns unknown
+                every { Bukkit.getOfflinePlayer(missing) } returns unknown
+                LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                    BudgetedTaskQueue(tasks).use { work ->
+                        BoundedAsyncExecutor("offline-roster-test").use { worker ->
+                            val teams = JustTeamsGateway(work, worker, PaperOfflinePlayerData.capture(server))
+                            val roster = teams.membersAsync(team)
+                            paper.until { roster.isDone }
+                            assertEquals(listOf(
+                                TeamMemberSnapshot(online.uniqueId, "OnlineMember", "member", true),
+                                TeamMemberSnapshot(migrated, "ArchivedMember", "member", false),
+                                TeamMemberSnapshot(missing, "ffff0000", "member", false),
+                            ), roster.join())
+                        }
+                    }
+                }
+            } finally {
+                unmockkStatic(Bukkit::class)
+            }
+        }
+    }
+
     @Test
     fun `delayed SQL leaves ticks free and trust waits revalidates retries and closes safely`() {
         MockBukkitTestRuntime.open().use { paper ->
@@ -255,7 +316,29 @@ class SqlNativeTeam(val memberIds: MutableSet<UUID>) {
 }
 
 class SqlNativeMember(private val id: UUID) {
+    enum class Role { MEMBER }
+
     fun getPlayerUuid(): UUID { assertTrue(Bukkit.isPrimaryThread()); return id }
+    fun getRole(): Role = Role.MEMBER
+    fun isOnline(): Boolean = Bukkit.getPlayer(id) != null
+}
+
+interface TeamLevelDirectory {
+    fun getLevelDirectory(): Path
+}
+
+private fun writePlayerName(directory: Path, id: UUID, name: String) {
+    DataOutputStream(GZIPOutputStream(Files.newOutputStream(directory.resolve("$id.dat")))).use { nbt ->
+        nbt.writeByte(10) // Root TAG_Compound
+        nbt.writeUTF("")
+        nbt.writeByte(10) // Nested TAG_Compound
+        nbt.writeUTF("bukkit")
+        nbt.writeByte(8) // TAG_String
+        nbt.writeUTF("lastKnownName")
+        nbt.writeUTF(name)
+        nbt.writeByte(0) // End bukkit
+        nbt.writeByte(0) // End root
+    }
 }
 
 private fun sqlTeamSnapshot(raw: Any, owner: UUID) = TeamSnapshot(

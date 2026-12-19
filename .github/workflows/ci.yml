@@ -26,9 +26,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - uses: alexey-va/arc-core/.github/actions/paper-tests@2613a0d44e2c3da0edb728d68b7e5e3794a5cf1f
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Test and package the standalone addon
-        run: ./gradlew --no-daemon --build-cache test shadowJar
+        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache test shadowJar
       - name: Verify arc-core consumer architecture
         uses: alexey-va/arc-core/.github/actions/verify-consumer@7606a5039876f3f949657655e5364f41593aa8dd
       - name: Preserve test reports
