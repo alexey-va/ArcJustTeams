@@ -16,6 +16,9 @@ internal class TeamLandReconciler(
 ) : Listener {
     private val pending = mutableMapOf<Int, CompletableFuture<LandSyncResult>>()
     private var sweep: CompletableFuture<Unit>? = null
+    val pendingCount: Int get() = pending.size
+    val sweeping: Boolean get() = sweep != null
+
     fun start() {
         checkNotNull(tasks.runTimer(100L, 1_200L, ::reconcileAll)) {
             "Could not schedule team settlement reconciliation"

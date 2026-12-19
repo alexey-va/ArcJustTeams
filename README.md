@@ -2,6 +2,12 @@
 
 Addon for justTeams 2.8.1 on RusCrafting. Bare `/team`, `/clan`, `/guild`, and `/clans` open a native Paper Dialog flow. `/team quests`, `/clan quests` and `/guild quests` open the shared ArcRanks clan quest board; other explicit subcommands retain their native routes.
 
+`/clans admin` shows settlement synchronization and dungeon participation
+requirements to online players with `arcjustteams.admin` and the local console.
+Only the local console can request `/clans debug` for current integrations,
+nameplate refresh, party preparation and settlement work. Both routes also
+work under `/clanmenu`.
+
 The hub adds:
 
 - native creation, a ranked team catalog, member/invite/request management, settings, ranked alliance suggestions, quests, localized buff details, and confirmed tier upgrades;

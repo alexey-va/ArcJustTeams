@@ -12,5 +12,8 @@ commands:
     aliases: [clanmenu]
     usage: /clans
 permissions:
+  arcjustteams.admin:
+    description: See the clan service overview
+    default: op
   arcjustteams.use:
     default: true

@@ -16,9 +16,7 @@ import ru.arc.core.TaskScheduler
 import ru.arc.nameplate.NameplateUpsertResult
 import ru.arc.nameplate.PlayerNameplateRegistry
 import ru.arc.paper.api.ArcNameplateClaim
-import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.nameplate.NativePaperNameplateVisibilityPolicy
-import ru.arc.paper.nameplate.PacketPaperNameplateDisplayFactory
 import ru.arc.paper.nameplate.PaperNameplateDisplay
 import ru.arc.paper.nameplate.PaperNameplateDisplayFactory
 import ru.arc.paper.nameplate.PaperNameplateOptions
@@ -39,18 +37,22 @@ internal class TeamNameplateRuntime(
     private val nativeWork: BudgetedTaskQueue,
     pvpCheck: (Player, Player) -> TeamPvpState,
     identity: (Player) -> TeamNameplateIdentity,
+    options: PaperNameplateOptions,
+    factory: PaperNameplateDisplayFactory,
+    private val closeDisplays: () -> CompletableFuture<Void>,
 ) : AutoCloseable, Listener {
     private val tasks = LifecycleTaskScope(scheduler)
     private val registry = PlayerNameplateRegistry(MAX_TARGETS, 3, 160)
     private val rows = TeamNameplateRows(texts, identity)
     private val policy = TeamPvpPolicy(pvpCheck)
-    private val packets = PaperPacketDisplays(plugin, "clan-nameplates", nativeWork)
-    private val options = teamNameplateOptions()
-    private val displays = TeamNameplateDisplayReadiness(PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options))
+    private val displays = TeamNameplateDisplayReadiness(factory)
     private var renderer: PaperPlayerNameplates? = null
     private var refresh: CompletableFuture<Unit>? = null
     private var refreshFailureReported = false
     private var closed = false
+    val identityCount: Int get() = displays.readyCount
+    val refreshing: Boolean get() = refresh?.isDone == false
+    val refreshFailed: Boolean get() = refreshFailureReported
     var cleanup: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
         private set
 
@@ -133,7 +135,7 @@ internal class TeamNameplateRuntime(
         renderer = null
         attempt { registry.clearOwner(TeamNameplateRows.OWNER) }
         attempt {
-            try { cleanup = packets.closeAsync() } catch (problem: Throwable) {
+            try { cleanup = closeDisplays() } catch (problem: Throwable) {
                 cleanup = CompletableFuture.failedFuture(problem)
                 throw problem
             }
@@ -151,6 +153,8 @@ internal class TeamNameplateDisplayReadiness(private val delegate: PaperNameplat
     private val capturedTargets = hashMapOf<UUID, NameplateOwner>()
     private val shown = mutableMapOf<UUID, MutableSet<PaperNameplateDisplay>>()
     private val ready = ConcurrentHashMap.newKeySet<UUID>()
+
+    val readyCount: Int get() = ready.size
 
     /** The only asynchronous entry point; it never inspects Bukkit or mutable renderer state. */
     fun ownsIdentity(playerId: UUID): Boolean = playerId in ready

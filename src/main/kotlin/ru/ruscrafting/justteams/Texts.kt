@@ -27,9 +27,9 @@ internal class Texts(private val plugin: JavaPlugin) {
         renderer = LocalizedMiniMessage(catalogs, defaultLocale = { defaultLocale })
     }
 
-    fun get(player: Player, key: String, values: Map<String, Any> = emptyMap()): Component {
+    fun get(player: Player?, key: String, values: Map<String, Any> = emptyMap()): Component {
         val components = values.mapValues { (_, value) -> if (value is Component) value else renderer.literal(value) }
-        return renderer.render(key, clientLocale(player), components)
+        return renderer.render(key, player?.let(::clientLocale), components)
             .decoration(TextDecoration.ITALIC, false)
     }
 

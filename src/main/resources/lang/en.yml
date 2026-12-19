@@ -1,4 +1,11 @@
 title: '<white>Team</white>'
+admin:
+  unavailable: '<#f3a2c9>Clans are temporarily unavailable.</#f3a2c9>'
+  lands: '<#e5ba73>Clans</#e5ba73> <#e8dfd2>· Settlement sync is enabled.</#e8dfd2>'
+  syncing: '<#e8dfd2>Clans · Syncing settlements for <count> clans.</#e8dfd2>'
+  no-lands: '<#e5ba73>Clans</#e5ba73> <#e8dfd2>· Settlement links are disabled.</#e8dfd2>'
+  dungeons: '<#e8dfd2>Clan members needed for dungeon credit — <count>.</#e8dfd2>'
+  no-dungeons: '<#e8dfd2>Dungeon tracking is disabled.</#e8dfd2>'
 intro: '<#e8dfd2>Your shared team hub: members, progression, settlements, and group runs.</#e8dfd2>'
 no-team: '<#e8dfd2>You are not in a team yet. Create one or browse the team catalog.</#e8dfd2>'
 pending: '<#e8dfd2>The operation is still running. Wait for the result or press Back.</#e8dfd2>'

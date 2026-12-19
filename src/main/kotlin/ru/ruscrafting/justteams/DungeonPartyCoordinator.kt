@@ -28,6 +28,7 @@ internal class DungeonPartyCoordinator(
 ) : PluginMessageListener, AutoCloseable {
     private var closed = false
     private val gathering = mutableMapOf<UUID, () -> Unit>()
+    val gatheringCount: Int get() = gathering.size
     private val completed = object : LinkedHashMap<UUID, Unit>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<UUID, Unit>?): Boolean = size > 128
     }

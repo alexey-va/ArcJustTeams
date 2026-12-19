@@ -1,9 +1,5 @@
 package ru.ruscrafting.justteams
 
-import org.bukkit.command.Command
-import org.bukkit.command.CommandExecutor
-import org.bukkit.command.CommandSender
-import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -18,7 +14,9 @@ import ru.arc.logging.LoggingConfigSource
 import ru.arc.logging.paper.PaperLoggingPlatform
 import ru.arc.observability.RuntimeHealthContribution
 import ru.arc.observability.RuntimeHealthState
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.menu.PaperDialogRuntime
+import ru.arc.paper.nameplate.PacketPaperNameplateDisplayFactory
 import ru.arc.paper.runtime.PaperPluginRuntime
 import ru.arc.paper.runtime.PaperPluginHotload
 import java.util.concurrent.CompletableFuture
@@ -26,11 +24,10 @@ import ru.arc.core.BoundedAsyncExecutor
 import ru.arc.core.BudgetedTaskQueue
 import ru.arc.core.BukkitTaskScheduler
 
-open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
+open class ArcJustTeamsPlugin : JavaPlugin(), Listener {
     private lateinit var dialogs: TeamDialogs
     private var pluginRuntime: PaperPluginRuntime? = null
     private var storage: BoundedAsyncExecutor? = null
-    private var nativeWork: BudgetedTaskQueue? = null
     @Volatile private var nameplates: TeamNameplateRuntime? = null
     private var teamsRuntime: JustTeamsGateway? = null
     @Volatile private var ready = false
@@ -52,7 +49,9 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
             reloadConfig()
             val texts = Texts(this)
             val tasks = lifecycle.own(LifecycleTaskScope(BukkitTaskScheduler(this)))
-            finishEnable(lifecycle, worker, tasks, texts)
+            // Reverse-order close retires nameplate capture before the queue cancels pending work.
+            val queue = lifecycle.own(BudgetedTaskQueue(tasks))
+            finishEnable(lifecycle, worker, tasks, texts, queue)
         } catch (failure: Throwable) { failStartup(failure) }
     }
 
@@ -61,8 +60,13 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
         server.pluginManager.disablePlugin(this)
     }
 
-    private fun finishEnable(lifecycle: PaperPluginRuntime, worker: BoundedAsyncExecutor, tasks: LifecycleTaskScope, texts: Texts) {
-        val nativeWork = lifecycle.own(BudgetedTaskQueue(tasks)).also { this.nativeWork = it }
+    internal open fun finishEnable(
+        lifecycle: PaperPluginRuntime,
+        worker: BoundedAsyncExecutor,
+        tasks: LifecycleTaskScope,
+        texts: Texts,
+        nativeWork: BudgetedTaskQueue,
+    ) {
         val teams = lifecycle.own(JustTeamsGateway(nativeWork, worker,
             ru.arc.paper.player.PaperOfflinePlayerData.capture(server))).also { teamsRuntime = it }
         if (server.pluginManager.isPluginEnabled("ArcRanks")) ClanQuestMembershipBridge.install(this, teams)
@@ -70,8 +74,12 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
         val dialogRuntime = lifecycle.own(PaperDialogRuntime(this))
         val lands = if (server.pluginManager.isPluginEnabled("Lands")) LandsBridge(this, nativeWork) else null
         val landReconciler = lands?.let { TeamLandReconciler(teams, it, tasks, logger) }
+        val pvpCheck = arcPvpNameplateCheck(this)
+        val options = teamNameplateOptions()
+        val packets = PaperPacketDisplays(this, "clan-nameplates", nativeWork)
         nameplates = lifecycle.own(TeamNameplateRuntime(this, teams, texts, BukkitTaskScheduler(this), nativeWork,
-            arcPvpNameplateCheck(this), ::teamNameplateIdentity))
+            pvpCheck, ::teamNameplateIdentity, options,
+            PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options), packets::closeAsync))
         lifecycle.own(TeamNameplateExpansion(this) { playerId -> ready && nameplates?.ownsIdentity(playerId) == true }).also {
             check(it.register()) { "PlaceholderAPI rejected ArcJustTeams nameplate expansion registration" }
         }
@@ -92,10 +100,26 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
             server.pluginManager.registerEvents(it, this)
             it.start()
         }
-        if (config.getBoolean("elite-mobs.enabled", true) && server.pluginManager.isPluginEnabled("EliteMobs")) {
-            server.pluginManager.registerEvents(TeamDungeonTracker(teams, minimum), this)
+        val trackDungeons = config.getBoolean("elite-mobs.enabled", true) && server.pluginManager.isPluginEnabled("EliteMobs")
+        if (trackDungeons) server.pluginManager.registerEvents(TeamDungeonTracker(teams, minimum), this)
+        val command = TeamCommand(pluginMeta.version, texts, { player -> if (ready) dialogs.begin(player) }) {
+            val plugins = server.pluginManager
+            val plates = nameplates
+            TeamCommandStatus(
+                ready = ready && plugins.isPluginEnabled("justTeams"),
+                landSyncs = landReconciler?.takeIf { plugins.isPluginEnabled("Lands") }?.pendingCount,
+                landSweep = landReconciler?.sweeping,
+                dungeonTracking = trackDungeons && plugins.isPluginEnabled("EliteMobs"),
+                minimumMembers = minimum,
+                partyBridge = eliteMobsParty != null && plugins.isPluginEnabled("EliteMobs"),
+                gathering = dungeonParties.gatheringCount,
+                buffEditing = teams.buffEditingAvailable(),
+                identities = plates?.identityCount,
+                refreshing = plates?.refreshing,
+                refreshFailed = plates?.refreshFailed,
+            )
         }
-        getCommand("clans")?.setExecutor(this)
+        requireNotNull(getCommand("clans")).apply { setExecutor(command); tabCompleter = command }
         lifecycle.registerHealth("integrations") {
             RuntimeHealthContribution(
                 state = RuntimeHealthState.UP,
@@ -119,7 +143,6 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
 
     private fun stopRuntime(): Map<String, CompletableFuture<*>> {
         ready = false
-        val queue = nativeWork.also { nativeWork = null }
         val runtime = pluginRuntime.also { pluginRuntime = null }
         val worker = storage.also { storage = null }
         val plates = nameplates.also { nameplates = null }
@@ -130,7 +153,6 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
                 if (failure == null) failure = error else if (failure !== error) failure.addSuppressed(error)
             }
         }
-        attempt { queue?.close() }
         attempt { runtime?.close() }
         // Accepted justTeams reads/name/model work drains; native continuations are fenced and never awaited by workers.
         attempt { worker?.closeAsync()?.join() }
@@ -143,21 +165,6 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener, CommandExecutor {
             (plates?.cleanup ?: CompletableFuture.completedFuture<Void>(null)), "buffs" to
             (teams?.cleanup ?: CompletableFuture.completedFuture<Void>(null)))
     }
-
-    override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
-        val player = sender as? Player ?: return true
-        if (!ready || !::dialogs.isInitialized) return true
-        if (!player.hasPermission("arcjustteams.use")) return true
-        dialogs.begin(player)
-        return true
-    }
-
-    override fun onTabComplete(
-        sender: CommandSender,
-        command: Command,
-        alias: String,
-        args: Array<out String>,
-    ): List<String> = emptyList()
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun replaceEmptyTeamCommand(event: PlayerCommandPreprocessEvent) {
