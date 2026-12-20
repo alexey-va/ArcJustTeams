@@ -34,7 +34,7 @@ jobs:
         run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache test shadowJar
       - name: Verify arc-core consumer architecture
         uses: alexey-va/arc-core/.github/actions/verify-consumer@7606a5039876f3f949657655e5364f41593aa8dd
-      - uses: alexey-va/arc-core/.github/actions/paper-e2e@a2a716eab6ad3917fd3692efd7c6688f8a3e2d22
+      - uses: alexey-va/arc-core/.github/actions/paper-e2e@8b0d13b7e1bfc5701f69816399229337054e17e1
         with:
           arc: 'false'
       - name: Test private clan membership on Paper 26.3
