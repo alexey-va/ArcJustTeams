@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { test, expect } from '@drownek/plugwright';
+import nbt from 'prismarine-nbt';
+
+function buttons(value) {
+  if (!value || typeof value !== 'object') return [];
+  if (value.action?.id && value.label) return [value];
+  return Object.values(value).flatMap(buttons);
+}
+
+const button = (screen, id) => buttons(screen).find(b => b.action.id.endsWith(`/${id}`));
+
+// Register before sending the command or click. Async menus may send a loading screen first.
+async function dialog(player, action, wanted) {
+  const screens = [];
+  const receive = ({ dialog }) => { if (dialog.data) screens.push(nbt.simplify(dialog.data)); };
+  const client = player.bot._client;
+  client.on('show_dialog', receive);
+  try {
+    action();
+    const deadline = Date.now() + 12000;
+    do {
+      const screen = screens.find(s => button(s, wanted));
+      if (screen) return screen;
+      await player.bot.waitForTicks(1);
+    } while (Date.now() < deadline);
+    assert.fail(`${player.username} expected ${wanted}, got ${screens.map(s => buttons(s).map(b => b.action.id.split('/').at(-1)))}`);
+  } finally { client.off('show_dialog', receive); }
+}
+
+function click(player, screen, action, values) {
+  const id = button(screen, action)?.action.id;
+  assert.ok(id, `Missing ${action} button`);
+  const client = player.bot._client;
+  if (!values) return client.write('custom_click_action', { id, nbt: { type: 'end' } });
+  assert.deepEqual(screen.inputs.map(input => input.key), Object.keys(values));
+  // Paper 26.3 prefixes custom dialog input with its byte count. These two short fields fit one VarInt byte.
+  const header = client.serializer.createPacketBuffer({ name: 'custom_click_action', params: { id } });
+  assert.equal(header.at(-1), 0);
+  const data = nbt.proto.createPacketBuffer('anonymousNbt', nbt.comp(
+    Object.fromEntries(Object.entries(values).map(([field, value]) => [field, nbt.string(value)]))));
+  assert.ok(data.length > 0 && data.length < 128);
+  client.writeRaw(Buffer.concat([header.subarray(0, -1), Buffer.from([data.length]), data]));
+}
+
+const open = (player, wanted) => dialog(player, () => player.chat('/clans'), wanted);
+const follow = (player, screen, action, wanted, fields) =>
+  dialog(player, () => click(player, screen, action, fields), wanted);
+
+async function checkNameplate(viewer, target, tagged) {
+  const deadline = Date.now() + 8000;
+  let plates;
+  do {
+    plates = Object.values(viewer.bot.entities)
+      .filter(entity => entity.name === 'text_display')
+      .map(entity => JSON.stringify(entity.metadata));
+    const theirs = plates.filter(text => text.includes(target.username));
+    if (theirs.length === 1 && theirs[0].includes('RIV') === tagged) {
+      assert.ok(!plates.some(text => text.includes(viewer.username)), 'A private identity appeared over its own viewer');
+      return;
+    }
+    await viewer.bot.waitForTicks(1);
+  } while (Date.now() < deadline);
+  assert.fail(`${viewer.username} expected one ${tagged ? 'clan' : 'untagged'} nameplate for ${target.username}, saw ${plates.length} displays`);
+}
+
+test('A private clan requires owner approval and keeps distinct roster permissions after rejoin', async ({ player: owner, createPlayer }) => {
+  const member = await createPlayer({ username: 'RiverGuest' });
+  const clan = { name: 'RiverWatch', tag: 'RIV' };
+  try {
+    const start = await open(owner, 'create');
+    const form = await follow(owner, start, 'create', 'create_submit');
+    const invalid = await follow(owner, form, 'create_submit', 'create_submit', { ...clan, tag: '!' });
+    assert.match(JSON.stringify(invalid.body), /Тег занят/);
+    assert.equal(invalid.inputs.find(input => input.key === 'name').initial, clan.name);
+    const hub = await follow(owner, invalid, 'create_submit', 'members', clan);
+    assert.match(JSON.stringify(hub.title), /RiverWatch/);
+    assert.match(JSON.stringify(hub.title), /RIV/);
+
+    const visitor = await open(member, 'browse');
+    const catalog = await follow(member, visitor, 'browse', 'join_0');
+    assert.match(JSON.stringify(button(catalog, 'join_0').label), /RiverWatch/);
+    const pending = await follow(member, catalog, 'join_0', 'create');
+    assert.match(JSON.stringify(pending.body), /Запрос отправлен/);
+    assert.ok(!button(pending, 'members'), 'A pending applicant received the clan hub');
+    await checkNameplate(owner, member, false);
+    await checkNameplate(member, owner, true);
+
+    const owners = await follow(owner, hub, 'members', 'requests');
+    assert.ok(button(owners, 'invite') && button(owners, 'disband') && !button(owners, 'leave'));
+    const inbox = await follow(owner, owners, 'requests', 'request_0');
+    assert.match(JSON.stringify(button(inbox, 'request_0').label), /RiverGuest/);
+    const request = await follow(owner, inbox, 'request_0', 'accept');
+    assert.ok(button(request, 'deny'));
+    const since = member.getMessageBufferIndex();
+    click(owner, request, 'accept');
+    await expect(member).toHaveReceivedMessage(/You have joined the team RiverWatch\./, { since });
+
+    const uuid = member.bot.player.uuid;
+    await member.rejoin({ timeout: 20000 });
+    assert.equal(member.bot.player.uuid, uuid);
+    const joined = await open(member, 'members');
+    assert.match(JSON.stringify(joined.title), /RiverWatch/);
+    const roster = await follow(member, joined, 'members', 'leave');
+    const names = [0, 1].map(i => JSON.stringify(button(roster, `member_${i}`)?.label));
+    for (const name of [owner.username, member.username]) {
+      assert.ok(names.some(label => label?.includes(name)), `Missing roster entry for ${name}`);
+    }
+    for (const action of ['invite', 'requests', 'disband']) {
+      assert.ok(!button(roster, action), `Ordinary member gained ${action} after rejoin`);
+    }
+    await checkNameplate(owner, member, true);
+    await checkNameplate(member, owner, true);
+  } finally { member.bot.quit(); }
+});

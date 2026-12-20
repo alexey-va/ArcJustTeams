@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm") version "2.3.0"
     id("com.gradleup.shadow") version "9.3.0"
+    id("io.github.drownek.plugwright") version "2.0.4"
 }
 
 group = "ru.ruscrafting"
@@ -72,4 +73,26 @@ tasks {
         exclude("ru/arc/paper/runtime/PaperNativeCleanupServiceProvider*.class")
     }
     check { dependsOn(shadowJar) }
+}
+
+plugwright {
+    minecraftVersion.set("26.3")
+    runDir.set(layout.buildDirectory.dir("plugwright"))
+    testsDir.set(layout.buildDirectory.dir("paper-client/e2e"))
+    downloadNode.set(true)
+    nodeVersion.set("22.14.0")
+    acceptEula.set(true)
+    // Setting this list replaces Plugwright's defaults. Preserve Paperclip's patched server too.
+    cleanExcludePatterns.set(listOf("server.jar", "cache", "libraries", "versions"))
+    jvmArgs.set(listOf("-Xms512M", "-Xmx2G", "-XX:ActiveProcessorCount=2"))
+    writeFiles {
+        file("server.properties", projectDir.resolve("src/test/e2e/fixtures/server.properties"))
+        for (provider in listOf("ArcCore", "PacketEvents", "PlaceholderAPI", "Vault", "JustTeams")) {
+            file("plugins/$provider.jar", rootProject.file("build/paper-e2e/$provider.jar"))
+        }
+    }
+}
+
+tasks.named<me.drownek.plugwright.PlugwrightTestTask>("plugwrightTest") {
+    serverJarPath.set(rootProject.file("build/paper-e2e/paper.jar").absolutePath)
 }

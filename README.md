@@ -1,6 +1,6 @@
 # ArcJustTeams
 
-Addon for justTeams 2.8.1 on RusCrafting. Bare `/team`, `/clan`, `/guild`, and `/clans` open a native Paper Dialog flow. `/team quests`, `/clan quests` and `/guild quests` open the shared ArcRanks clan quest board; other explicit subcommands retain their native routes.
+Addon for justTeams on RusCrafting. Bare `/team`, `/clan`, `/guild`, and `/clans` open a native Paper Dialog flow. `/team quests`, `/clan quests` and `/guild quests` open the shared ArcRanks clan quest board; other explicit subcommands retain their native routes.
 
 `/clans admin` shows settlement synchronization and dungeon participation
 requirements to online players with `arcjustteams.admin` and the local console.
@@ -27,12 +27,12 @@ fall back to `locale.default` for unsupported languages. Both language catalogs
 remain available. There is no plugin reload command; apply file changes with the
 next server restart.
 
-Build with `../ArcGiveaways/gradlew check`. The shaded plugin is written to
-`build/libs/ArcJustTeams-0.3.27.jar`. Delayed post-action refreshes are bound to
+Build with `./gradlew check`. The shaded plugin is written to
+`build/libs/ArcJustTeams-<version>.jar`. Delayed post-action refreshes are bound to
 the current native-dialog visit and are ignored after navigation or dismissal;
 ordinary internal transitions keep the dialog window open.
 
-Nameplates bundle core 2.7.77 and require ArcCore with the `ArcNameplateClaim` API (
+Nameplates require ArcCore with the `ArcNameplateClaim` API (
 ArcCore 0.1.24), PacketEvents and PlaceholderAPI. ArcEvents 0.5.28 publishes exclusive ownership
 for participants, escrow recovery and preparing phases. Known native world/protection
 denials are shown per viewer. The optional
@@ -68,3 +68,26 @@ API still supplies no durable payment/save receipt; see
 Settlement travel delegates to `lands:lands spawn <name>` as the player and
 therefore retains Lands fees, combat gates, warmup and destination checks. An
 accepted command is not a confirmed arrival.
+
+## Native clan test on Paper 26.3
+
+Run with Java 25 and the adjacent arc-core checkout at the CI revision. The
+server binds to 127.0.0.1 on port 25565. Use a disposable working directory.
+
+```bash
+export PAPER_E2E_ARC=false
+bash ../arc-core/.github/actions/paper-e2e/prepare.sh
+bash src/test/e2e/prepare-providers.sh
+TEST_TIMEOUT=90000 bash ../arc-core/.github/actions/paper-e2e/run.sh build/plugwright --shared-client plugwrightTest
+```
+
+Two players without operator privileges create a closed clan, request admission
+and approve it. The test checks rejected input, the roster, owner controls and
+each player's view of the nameplates after reconnecting. justTeams uses its
+bundled single-server H2 configuration. No external database is required.
+
+The [fixture](src/test/e2e/prepare-providers.sh) pins justTeams 2.8.5,
+PlaceholderAPI 2.12.3 and Vault 1.7.3. Install Vault alongside justTeams.
+Even with payments disabled, the gateway's reflection on justTeams 2.8.5
+resolves method signatures that reference Vault's `Economy` class. These
+checks cover the membership flow only. They do not validate buff purchases.
