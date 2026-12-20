@@ -17,7 +17,6 @@ repositories {
     }
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://jitpack.io")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
 }
 
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
@@ -36,7 +35,7 @@ dependencies {
     compileOnly("ru.ruscrafting.thirdparty:elitemobs-api:10.1.1")
     compileOnly("ru.ruscrafting.arc:arc-ranks-api:0.1.3")
     compileOnly("ru.ruscrafting.arc:arc-dungeons-api:0.1.2")
-    compileOnly("me.clip:placeholderapi:2.11.5")
+    compileOnly("ru.ruscrafting.thirdparty:placeholderapi:2.11.5")
 
     testImplementation(kotlin("test"))
     testImplementation("ru.ruscrafting.arc:arc-core-paper-testing:2.7.100")
@@ -45,7 +44,7 @@ dependencies {
     testImplementation("com.github.angeschossen:LandsAPI:7.25.4")
     testImplementation("ru.ruscrafting.arc:arc-ranks-api:0.1.3")
     testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.2")
-    testImplementation("me.clip:placeholderapi:2.11.5")
+    testImplementation("ru.ruscrafting.thirdparty:placeholderapi:2.11.5")
 }
 
 tasks {
