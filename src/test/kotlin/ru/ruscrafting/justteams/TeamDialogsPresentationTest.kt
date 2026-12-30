@@ -4,24 +4,197 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.ComponentIteratorType
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.configuration.file.YamlConfiguration
+import org.bukkit.event.player.PlayerResourcePackStatusEvent.Status
 import ru.arc.core.BukkitTaskScheduler
 import ru.arc.core.BudgetedTaskQueue
 import ru.arc.core.LifecycleTaskScope
+import ru.arc.paper.menu.DialogTextLayout
 import ru.arc.paper.menu.PaperDialogRuntime
 import ru.arc.paper.menu.PaperDialogScreen
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import java.nio.file.Path
+import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TeamDialogsPresentationTest {
     @Test
-    fun `root groups clan facts and named settlements in actual localized components`() {
+    fun `clan choices show how to start and preserve the actual parent`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ClanChoices")
+            plugin.saveDefaultConfig()
+            val player = paper.addPlayer("Newcomer")
+            player.addAttachment(plugin, "arcjustteams.use", true)
+            val teams = mockk<JustTeamsGateway> { every { team(player.uniqueId) } returns null }
+            val screens = mutableListOf<PaperDialogScreen>()
+            val runtime = mockk<PaperDialogRuntime>(relaxed = true)
+            every { runtime.willReturnAfterShow(player, any(), false) } returns true
+            every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
+            LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                val texts = Texts(plugin)
+                fun checkJoinNotices() {
+                    for (key in listOf("browse.unavailable", "browse.unconfirmed")) {
+                        assertTrue(requireNotNull(DialogTextLayout.naturalWidth(texts.get(player, key))) <= 270, key)
+                    }
+                }
+                checkJoinNotices()
+                val dialogs = TeamDialogs(runtime, texts, teams, null, null, tasks, 2,
+                    mockk(relaxed = true), BudgetedTaskQueue(tasks), mockk(relaxed = true))
+                dialogs.begin(player)
+                val screen = screens.single()
+                assertEquals("Кланы", plain(screen.externalTitle))
+                assertEquals(listOf("create", "browse"), screen.buttons.map { it.id.value })
+                assertEquals("back", screen.exitButton?.id?.value)
+                assertEquals(listOf("Создать клан ›", "Найти клан ›"), screen.buttons.map { plain(it.label) })
+                assertTrue("по заявке" in plain(screen.body.single().text))
+                assertEquals(2, screen.columns)
+                export(screen, "empty")
+                screen.buttons.first().onClick.handle(mockk())
+                val form = screens.last()
+                assertEquals("arcjustteams.create", form.id)
+                assertEquals(listOf("name", "tag"), form.inputs.map { it.id.value })
+                export(form, "create")
+
+                every { teams.browseTeamsAsync() } returns CompletableFuture.completedFuture(listOf(
+                    TeamBrowseSnapshot("Вольный ветер", "ВЕТР", 4, true, points = 1250),
+                    TeamBrowseSnapshot("Кедровый лес", "КЕДР", 7, false, points = 940),
+                    TeamBrowseSnapshot("Дозор", "ДЗР", 2, true, points = 480),
+                ))
+                screen.buttons.last().onClick.handle(mockk())
+                paper.performTicks(2)
+                val catalog = screens.last()
+                assertEquals("arcjustteams.browse", catalog.id)
+                assertEquals(1, catalog.columns)
+                assertEquals("#1 [ВЕТР] Вольный ветер Вступить", plain(catalog.buttons.first().label))
+                assertEquals("#2 [КЕДР] Кедровый лес Подать заявку", plain(catalog.buttons[1].label))
+                assertTrue("по заявке · 7 уч." in plain(catalog.buttons[1].tooltip))
+                assertTrue("940 очков" in plain(catalog.buttons[1].tooltip))
+                export(catalog, "browse")
+                verify(exactly = 0) { teams.tryJoin(any(), any()) }
+
+                val ranked = List(15) { TeamBrowseSnapshot("Клан${it + 1}", "TAG", it + 1, it % 2 == 0, id = it + 1) }
+                every { teams.browseTeamsAsync() } returns CompletableFuture.completedFuture(ranked)
+                screen.buttons.last().onClick.handle(mockk())
+                paper.performTicks(2)
+                screens.last().buttons.single { it.id.value == "next" }.onClick.handle(mockk())
+                paper.performTicks(2)
+                val middle = screens.last()
+                assertEquals(8, middle.buttons.size)
+                assertEquals(listOf("previous", "next"), middle.buttons.takeLast(2).map { it.id.value })
+                assertTrue(plain(middle.buttons.first().label).startsWith("#7 "))
+                export(middle, "browse-middle")
+                every { teams.prepareJoinAsync("Клан8") } returns CompletableFuture.completedFuture(true)
+                every { teams.teamFor(player.uniqueId) } returns null
+                every { teams.tryJoin(player, ranked[7]) } returns true
+                every { teams.hasJoinRequest(player.uniqueId, ranked[7]) } returns true
+                middle.buttons[1].onClick.handle(mockk())
+                assertTrue(screens.last().buttons.isEmpty())
+                paper.performTicks(22)
+                verify(exactly = 1) { teams.tryJoin(player, ranked[7]) }
+                assertEquals("arcjustteams.root", screens.last().id)
+                assertTrue(plain(screens.last().body.first().text).contains("Запрос отправлен"))
+
+                every { teams.hasJoinRequest(player.uniqueId, ranked[7]) } returns false
+                middle.buttons[1].onClick.handle(mockk())
+                paper.performTicks(25)
+                assertEquals("arcjustteams.browse", screens.last().id)
+                assertTrue(plain(screens.last().title).contains("Не удалось подтвердить"))
+                assertTrue(plain(screens.last().buttons.first().label).startsWith("#7 "))
+                export(screens.last(), "browse-declined")
+                every { teams.tryJoin(player, ranked[7]) } returns false
+                screens.last().buttons[1].onClick.handle(mockk())
+                paper.performTicks(5)
+                assertTrue(plain(screens.last().title).contains("клан недоступен"))
+                export(screens.last(), "browse-stale")
+                verify(exactly = 2) { teams.hasJoinRequest(player.uniqueId, ranked[7]) }
+
+                every { runtime.willReturnAfterShow(player, any(), false) } returns false
+                val plainDialogs = TeamDialogs(runtime, Texts(plugin), teams, null, null, tasks, 2,
+                    mockk(relaxed = true), BudgetedTaskQueue(tasks), mockk(relaxed = true)) { TeamDialogLayout.forStatus(Status.DECLINED) }
+                plainDialogs.begin(player)
+                val fallback = screens.last()
+                assertEquals("close", fallback.exitButton?.id?.value)
+                assertEquals("Закрыть", plain(requireNotNull(fallback.exitButton).label))
+                assertEquals(screen.buttons.map { it.id to it.width }, fallback.buttons.map { it.id to it.width })
+                val visible = listOf(fallback.title, fallback.body.single().text) + fallback.buttons.map { it.label }
+                assertTrue(visible.none { raw(it).contains(Regex("\\p{Co}")) })
+                fallback.buttons.first().onClick.handle(mockk())
+                assertEquals("arcjustteams.create", screens.last().id)
+
+                plugin.config.set("locale.use-client-locale", true)
+                player.setLocale(Locale.US)
+                checkJoinNotices()
+                dialogs.begin(player)
+                val english = screens.last()
+                assertEquals("Clans", plain(english.externalTitle))
+                assertEquals(listOf("Create a clan ›", "Find a clan ›"), english.buttons.map { plain(it.label) })
+                export(english, "empty-english")
+            }
+        }
+    }
+
+    @Test
+    fun `only the selected clan roster proves membership and abandoning lookup prevents dispatch`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ClanConfirmation")
+            plugin.saveDefaultConfig()
+            val player = paper.addPlayer("Guest")
+            player.addAttachment(plugin, "arcjustteams.use", true)
+            val selected = TeamBrowseSnapshot("RiverWatch", "RIV", 1, true, id = 4)
+            val joined = TeamSnapshot(Any(), 4, "RiverWatch", "RIV", "", player.uniqueId,
+                1, 0, 0.0, 1, 1, setOf(player.uniqueId), emptySet(),
+                0, true, false, false, false, emptyList(), emptyList(), emptyList(), emptySet())
+            var membership: TeamSnapshot? = null
+            val teams = mockk<JustTeamsGateway>()
+            every { teams.team(player.uniqueId) } answers { membership }
+            every { teams.teamFor(player.uniqueId) } answers { membership?.raw }
+            every { teams.browseTeamsAsync() } returns CompletableFuture.completedFuture(listOf(selected))
+            every { teams.prepareJoinAsync(selected.name) } returns CompletableFuture.completedFuture(true)
+            every { teams.tryJoin(player, selected) } returns true
+            val runtime = mockk<PaperDialogRuntime>(relaxed = true)
+            lateinit var screen: PaperDialogScreen
+            every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screen = secondArg() }
+            LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                val dialogs = TeamDialogs(runtime, Texts(plugin), teams, null, null, tasks, 2,
+                    mockk(relaxed = true), BudgetedTaskQueue(tasks), mockk(relaxed = true))
+                fun beginJoin() {
+                    membership = null
+                    dialogs.begin(player)
+                    screen.buttons.single { it.id.value == "browse" }.onClick.handle(mockk())
+                    paper.performTicks(2)
+                    screen.buttons.single { it.id.value == "join_0" }.onClick.handle(mockk())
+                    paper.performTicks(2)
+                }
+                for (actual in listOf(joined, joined.copy(id = 5), joined.copy(memberIds = emptySet()))) {
+                    beginJoin()
+                    membership = actual
+                    paper.performTicks(21)
+                    assertEquals("arcjustteams.root", screen.id)
+                    assertEquals(actual == joined, screen.body.any { "Ты вступил в клан" in plain(it.text) })
+                    if (actual == joined) export(screen, "browse-joined")
+                }
+                val lookup = CompletableFuture<Boolean>()
+                every { teams.prepareJoinAsync(selected.name) } returns lookup
+                beginJoin()
+                dialogs.begin(player)
+                lookup.complete(true)
+                paper.performTicks(25)
+                assertEquals("arcjustteams.root", screen.id)
+                verify(exactly = 3) { teams.tryJoin(player, selected) }
+                verify(exactly = 0) { teams.hasJoinRequest(any(), any()) }
+            }
+        }
+    }
+
+    @Test
+    fun `root retains all clan facts and named trips for zero one and two settlements`() {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ClanPresentation")
             plugin.saveDefaultConfig()
@@ -38,6 +211,7 @@ class TeamDialogsPresentationTest {
             )
             val screens = mutableListOf<PaperDialogScreen>()
             val runtime = mockk<PaperDialogRuntime>(relaxed = true)
+            every { runtime.willReturnAfterShow(player, any(), false) } returns true
             every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screens += secondArg<PaperDialogScreen>() }
             LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
                 val dialogs = TeamDialogs(runtime, texts, teams, lands, null, tasks, 2,
@@ -45,16 +219,44 @@ class TeamDialogsPresentationTest {
                 dialogs.begin(player)
                 val root = screens.single()
                 assertEquals("arcjustteams.root", root.id)
-                assertEquals("[NORD] Северный союз", plain(root.title))
+                assertEquals("Клан [NORD] Северный союз", plain(root.externalTitle))
                 val content = root.body.joinToString("\n") { plain(it.text) }
-                listOf("Состав и вылазки", "Развитие клана", "Дубовая долина", "Северная пристань").forEach {
+                listOf("Участники", "В сети", "Вылазки", "Уровень", "Очки", "Усиления").forEach {
                     assertTrue(it in content, "Missing $it in root")
                 }
                 assertEquals(listOf("members", "allies", "quests", "dungeons", "upgrades", "buffs", "lands", "settings", "spawn_0", "spawn_1"),
                     root.buttons.map { it.id.value })
                 assertTrue(root.buttons.all { !it.closeDialogBeforeAction })
                 assertEquals(2, root.columns)
+                assertEquals(listOf("Дубовая долина", "Северная пристань"), root.buttons.takeLast(2).map { plain(it.label) })
+                assertTrue("Жителей — 12" in plain(root.buttons[8].tooltip))
+                assertTrue("Жителей — 9" in plain(root.buttons[9].tooltip))
                 export(root, "root")
+                dialogs.open(player, "browse.joined")
+                val joined = screens.last()
+                assertEquals(10, joined.buttons.size)
+                assertEquals(4, plain(joined.body.single().text).lines().size)
+                export(joined, "browse-joined-with-lands")
+                plugin.config.set("locale.use-client-locale", true)
+                player.setLocale(Locale.US)
+                dialogs.begin(player)
+                assertEquals(2, screens.last().columns)
+                export(screens.last(), "root-english")
+                plugin.config.set("locale.use-client-locale", false)
+
+                every { lands.linked(team.landIds) } returns listOf(TeamLand("oak", "Дубовая долина", 12))
+                dialogs.begin(player)
+                val partial = screens.last()
+                val fill = partial.buttons.last()
+                assertEquals("fill_end", fill.id.value)
+                assertTrue(raw(fill.label).contains(Character.toString(0xF9091)))
+                assertEquals(Component.empty(), fill.tooltip)
+                export(partial, "root-one")
+
+                every { lands.linked(team.landIds) } returns emptyList()
+                dialogs.begin(player)
+                assertEquals(8, screens.last().buttons.size)
+                export(screens.last(), "root-none")
                 verify(exactly = 0) { lands.travel(any(), any()) }
 
                 every { teams.buffs(team) } returns listOf(
@@ -72,12 +274,12 @@ class TeamDialogsPresentationTest {
                 val buffs = screens.last()
                 assertEquals("arcjustteams.buffs", buffs.id)
                 assertEquals("✔ Скорость I ›", plain(buffs.buttons.first().label))
-                assertEquals(7, buffs.buttons.size)
+                assertEquals(7, buffs.buttons.count { it.id.value != "fill_end" })
                 export(buffs, "buffs")
                 buffs.buttons.first().onClick.handle(mockk())
                 val detail = screens.last()
                 assertEquals("arcjustteams.buff", detail.id)
-                assertEquals("Скорость I", plain(detail.title))
+                assertEquals("Скорость I", plain(detail.externalTitle))
                 assertTrue(detail.buttons.isEmpty(), "Unavailable native mutation must remain inaccessible")
                 assertTrue(detail.body.any { "Ускоряет передвижение" in plain(it.text) })
                 export(detail, "buff-detail-unavailable")
@@ -88,7 +290,7 @@ class TeamDialogsPresentationTest {
                 export(editable, "buffs")
                 editable.buttons.single { it.id.value == "buff_4" }.onClick.handle(mockk())
                 val paid = screens.last()
-                assertEquals("Сила I", plain(paid.title))
+                assertEquals("Сила I", plain(paid.externalTitle))
                 assertEquals(listOf("configure"), paid.buttons.map { it.id.value })
                 export(paid, "buff-detail")
                 paid.buttons.single().onClick.handle(mockk())
@@ -101,10 +303,36 @@ class TeamDialogsPresentationTest {
         }
     }
 
-    private fun plain(component: Component) = PlainTextComponentSerializer.plainText().serialize(component)
+    private fun raw(component: Component) = PlainTextComponentSerializer.plainText().serialize(component)
+    private fun plain(component: Component) = raw(component).replace(Regex("\\p{Co}"), "")
+
+    private fun advance(span: Component): Int {
+        if (span.font()?.asString() != "arc:dialog_ui") return requireNotNull(DialogTextLayout.naturalWidth(span))
+        return raw(span).codePoints().map { point ->
+            when (point) {
+                in 0xF9F00..0xF9F09 -> 1 shl (point - 0xF9F00)
+                in 0xF9F10..0xF9F19 -> -(1 shl (point - 0xF9F10))
+                0xF9050 -> 16
+                0xF9051 -> 17
+                0xF9053 -> 15
+                else -> error("Unexpected UI glyph: $point")
+            }
+        }.sum()
+    }
 
     /** Captures the production renderer output for the existing resource-pack preview tool. */
     private fun export(screen: PaperDialogScreen, name: String) {
+        assertTrue(screen.columns * (screen.buttons.maxOfOrNull { it.width } ?: 0) + 2 * (screen.columns - 1) <= 320)
+        (screen.buttons + requireNotNull(screen.exitButton)).forEach { button ->
+            val icons = button.label.iterable(ComponentIteratorType.DEPTH_FIRST).count { it.font()?.asString() == "arc:dialog_button_icons" }
+            assertEquals(if (button.id.value == "fill_end") 0 else 1, icons, "$name / ${button.id.value} icon")
+            if (icons == 1) {
+                val parts = button.label.children()
+                val start = parts.takeWhile { it.font() != null || plain(it).isEmpty() }.sumOf(::advance)
+                assertEquals(32, start + 2, "$name / ${button.id.value} caption")
+                assertEquals(button.width - 4, parts.sumOf(::advance), "$name / ${button.id.value} width")
+            }
+        }
         val legacy = LegacyComponentSerializer.builder().character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build()
         val data = YamlConfiguration()
         val glyphs = linkedMapOf<String, String>()

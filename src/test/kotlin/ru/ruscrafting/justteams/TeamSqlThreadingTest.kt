@@ -11,6 +11,7 @@ import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.OfflinePlayer
 import org.bukkit.Server
+import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.java.JavaPlugin
@@ -38,6 +39,71 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TeamSqlThreadingTest {
+    @Test
+    fun `join rechecks the native target mode capacity and rights before dispatch and reads only its requests`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ClanJoin")
+            val player = paper.addPlayer("Guest")
+            val permissions = player.addAttachment(plugin)
+            permissions.setPermission("arcjustteams.use", true)
+            permissions.setPermission("justteams.command.join", true)
+            val team = SqlNativeTeam(linkedSetOf(UUID.randomUUID()))
+            val manager = SqlNativeTeamManager(team)
+            val nativePlugin = mockk<SqlNativePlugin> {
+                every { getTeamManager() } returns manager
+                every { getConfigManager() } returns manager
+                every { getTeamUpgradeManager() } returns Any()
+                every { getTeamBuffManager() } returns null
+            }
+            val pluginManager = mockk<PluginManager> { every { getPlugin("justTeams") } returns nativePlugin }
+            mockkStatic(Bukkit::class)
+            try {
+                every { Bukkit.getPluginManager() } returns pluginManager
+                LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                    BudgetedTaskQueue(tasks).use { work ->
+                        BoundedAsyncExecutor("join-test").use { worker ->
+                            val teams = JustTeamsGateway(work, worker, mockk()) { _, _ -> null }
+                            val open = TeamBrowseSnapshot("Team", "T", 1, true, id = 7)
+                            val closed = open.copy(public = false)
+                            assertTrue(teams.prepareJoinAsync(open.name).get(5, TimeUnit.SECONDS))
+                            assertFalse(teams.prepareJoinAsync("Missing").get(5, TimeUnit.SECONDS))
+                            assertFalse(teams.tryJoin(player, open.copy(id = 8)))
+                            assertFalse(teams.tryJoin(player, open.copy(name = "Renamed")))
+                            assertFalse(teams.tryJoin(player, open.copy(tag = "OLD")))
+                            assertFalse(teams.tryJoin(player, closed))
+                            team.open = false
+                            assertFalse(teams.tryJoin(player, open))
+                            team.memberIds += UUID.randomUUID()
+                            assertFalse(teams.tryJoin(player, closed))
+                            team.memberIds.remove(team.memberIds.last())
+                            team.memberIds += player.uniqueId
+                            assertFalse(teams.tryJoin(player, closed))
+                            team.memberIds.remove(player.uniqueId)
+                            for (permission in listOf("arcjustteams.use", "justteams.command.join")) {
+                                permissions.setPermission(permission, false)
+                                assertFalse(teams.tryJoin(player, closed))
+                                permissions.setPermission(permission, true)
+                            }
+                            assertTrue(manager.joins.isEmpty())
+                            assertTrue(teams.tryJoin(player, closed))
+                            assertFalse(teams.hasJoinRequest(player.uniqueId, closed))
+                            team.joinRequests += player.uniqueId
+                            assertTrue(teams.hasJoinRequest(player.uniqueId, closed))
+                            assertFalse(teams.hasJoinRequest(player.uniqueId, closed.copy(id = 8)))
+                            assertFalse(teams.tryJoin(player, closed))
+                            team.open = true
+                            assertFalse(teams.hasJoinRequest(player.uniqueId, open))
+                            assertTrue(teams.tryJoin(player, open))
+                            assertEquals(listOf("Team", "Team"), manager.joins)
+                        }
+                    }
+                }
+            } finally {
+                unmockkStatic(Bukkit::class)
+            }
+        }
+    }
+
     @Test
     fun `roster resolves uncached names from level player data after migration`(@TempDir level: Path) {
         MockBukkitTestRuntime.open().use { paper ->
@@ -273,12 +339,25 @@ class SqlReadGate {
 
 open class SqlNativePlugin : JavaPlugin() {
     open fun getTeamManager(): Any = error("Test stub")
+    open fun getConfigManager(): Any = error("Test stub")
     open fun getTeamUpgradeManager(): Any = error("Test stub")
     open fun getQuestManager(): Any? = null
     open fun getTeamBuffManager(): Any? = null
 }
 
 class SqlNativeTeamManager(private val team: SqlNativeTeam) {
+    val joins = mutableListOf<String>()
+    fun getTeamByName(name: String): SqlNativeTeam? {
+        assertFalse(Bukkit.isPrimaryThread())
+        return team.takeIf { name == "Team" }
+    }
+    fun getTeamNameCache() = mapOf("team" to team)
+    fun getMaxTeamSize(target: SqlNativeTeam): Int { assertSame(team, target); return 2 }
+    fun joinTeam(player: Player, name: String) {
+        assertTrue(Bukkit.isPrimaryThread())
+        assertTrue(player.isOnline)
+        joins += name
+    }
     val delay = AtomicReference<SqlReadGate?>()
     fun getAllTeams(): List<SqlNativeTeam> {
         assertFalse(Bukkit.isPrimaryThread())
@@ -292,13 +371,16 @@ class SqlNativeTeamManager(private val team: SqlNativeTeam) {
 }
 
 class SqlNativeTeam(val memberIds: MutableSet<UUID>) {
+    var open = true
+    val joinRequests = mutableListOf<UUID>()
     val delay = AtomicReference<SqlReadGate?>()
     val custom = ConcurrentHashMap(mapOf(JustTeamsGateway.LAND_IDS to "settlement"))
     @Volatile var dialogIo = false
     fun getId() = 7
     fun getPlainName(): String { assertTrue(Bukkit.isPrimaryThread()); return "Team" }
     fun getPlainTag(): String { assertTrue(Bukkit.isPrimaryThread()); return "T" }
-    fun isPublic(): Boolean { assertTrue(Bukkit.isPrimaryThread()); return true }
+    fun isPublic(): Boolean { assertTrue(Bukkit.isPrimaryThread()); return open }
+    fun isMember(id: UUID): Boolean = id in memberIds
     fun getPoints(): Long { assertTrue(Bukkit.isPrimaryThread()); return 0L }
     fun getTier(): Int { assertTrue(Bukkit.isPrimaryThread()); return 1 }
     fun acceptsRequests(): Boolean { assertTrue(Bukkit.isPrimaryThread()); return true }

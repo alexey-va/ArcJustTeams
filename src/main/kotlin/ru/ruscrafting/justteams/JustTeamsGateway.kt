@@ -226,8 +226,7 @@ internal class JustTeamsGateway(
         if (names.failures.isNotEmpty()) logger.warning("Could not read ${names.failures.size} offline team player names; UUIDs remain available")
     }
 
-    fun joinRequests(team: TeamSnapshot): List<UUID> =
-        (team.raw.call("getJoinRequests") as? Collection<*>)?.filterIsInstance<UUID>().orEmpty()
+    fun joinRequests(team: TeamSnapshot): List<UUID> = requests(team.raw).filterIsInstance<UUID>()
 
     fun elevated(team: TeamSnapshot, playerId: UUID): Boolean = team.raw.call("hasElevatedPermissions", playerId) == true
 
@@ -269,7 +268,37 @@ internal class JustTeamsGateway(
         return null
     }
 
-    fun join(player: Player, teamName: String) = teamManager.call("joinTeam", player, teamName)
+    /** A cache miss can load the roster and join requests from storage. */
+    fun prepareJoinAsync(name: String): CompletableFuture<Boolean> = worker.submit {
+        teamManager.call("getTeamByName", name) != null
+    }
+
+    /** Resolve the exact name again on Main. The native lookup may also match a tag. */
+    private fun joinTarget(expected: TeamBrowseSnapshot): Any? {
+        val cache = teamManager.call("getTeamNameCache") as? Map<*, *> ?: return null
+        val team = cache[expected.name.lowercase(java.util.Locale.getDefault())] ?: return null
+        return team.takeIf { teamId(it) == expected.id && it.call("getPlainName") == expected.name &&
+            it.call("getPlainTag") == expected.tag && it.call("isPublic") == expected.public }
+    }
+
+    fun tryJoin(player: Player, expected: TeamBrowseSnapshot): Boolean {
+        if (!player.isOnline || !player.hasPermission("arcjustteams.use") ||
+            !player.hasPermission("justteams.command.join") || teamFor(player.uniqueId) != null) return false
+        val team = joinTarget(expected) ?: return false
+        if (team.call("isMember", player.uniqueId) == true) return false
+        val members = team.call("getMembers") as? Collection<*> ?: return false
+        val limit = justTeams.call("getConfigManager")?.call("getMaxTeamSize", team) as? Int ?: return false
+        if (members.size >= limit || !expected.public && player.uniqueId in requests(team)) return false
+        teamManager.call("joinTeam", player, expected.name)
+        return true // Native dispatch only. The result arrives asynchronously.
+    }
+
+    fun hasJoinRequest(playerId: UUID, expected: TeamBrowseSnapshot): Boolean =
+        !expected.public && joinTarget(expected)?.let { playerId in requests(it) } == true
+
+    private fun requests(team: Any): Collection<*> =
+        team.call("getJoinRequests") as? Collection<*> ?: emptyList<UUID>()
+
     fun invite(player: Player, target: Player) = teamManager.call("invitePlayer", player, target)
     fun kick(player: Player, target: UUID) = teamManager.call("kickPlayerDirect", player, target)
     fun promote(player: Player, target: UUID) = teamManager.call("promotePlayer", player, target)

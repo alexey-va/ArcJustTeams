@@ -32,11 +32,12 @@ internal class TeamDialogs(
     private val dungeonParties: DungeonPartyCoordinator,
     private val nativeWork: BudgetedTaskQueue,
     private val worker: BoundedAsyncExecutor,
+    private val escapeCloses: (Player) -> Boolean = { false },
+    private val layout: (Player) -> TeamDialogLayout = { TeamDialogLayout.PACK },
 ) {
     private val numbers = DecimalFormat("#,##0.##")
     private val visitGenerations = mutableMapOf<UUID, DialogVisitGeneration>()
     private val landBindings = mutableSetOf<String>()
-    private var browseSnapshot = emptyList<TeamBrowseSnapshot>()
 
     fun begin(player: Player) {
         visitGeneration(player).invalidate()
@@ -53,31 +54,14 @@ internal class TeamDialogs(
         show(player, PaperDialogScreen(
             id = "arcjustteams.root",
             title = texts.get(player, "summary.title", mapOf("tag" to team.tag, "team" to team.name)),
-            body = buildList {
-                noticeBody(player, notice)?.let(::add)
-                add(DialogTables.groupedFactsBody(listOf(
-                    DialogTables.FactsGroup(texts.get(player, "summary.roster"), listOf(
-                        field(player, "summary.members", DialogDecoration.FieldIcon.PLAYER) to value(team.memberCount),
-                        field(player, "summary.online", DialogDecoration.FieldIcon.ONLINE) to value(team.onlineCount),
-                        texts.get(player, "summary.dungeons") to value(team.dungeonRuns),
-                    )),
-                    DialogTables.FactsGroup(texts.get(player, "summary.progression"), listOf(
-                        field(player, "summary.tier", DialogDecoration.FieldIcon.RANK) to value(team.tier),
-                        texts.get(player, "summary.points") to value(numbers.format(team.points)),
-                        texts.get(player, "summary.buffs") to value(team.activeBuffs.size),
-                    )),
-                ), DialogTables.PanelSpec(DialogTables.PanelSkin.PLUM, 340, 2, true)))
-                if (quickLands.isNotEmpty()) {
-                    add(DialogTables.body(quickLands.map { land ->
-                        value(land.name) to texts.get(player, "settlements.row", mapOf("members" to land.members))
-                    }, headers = field(player, "summary.lands", DialogDecoration.FieldIcon.LANDS) to
-                        texts.get(player, "summary.land-count", mapOf("count" to linked.size)),
-                        frame = DialogTables.Frame.UNCOMMON, width = 340, columns = DialogTables.Columns.AUTO))
-                    if (linked.size > quickLands.size) add(DialogTextLayout.modelBody(texts.get(player, "summary.more-lands",
-                        mapOf("count" to linked.size - quickLands.size))))
-                } else add(DialogTextLayout.modelBody(texts.get(player,
-                    if (lands == null) "notice.integration-missing" else "settlements.none")))
-            },
+            body = listOf(layout(player).summary(listOf(
+                texts.get(player, "summary.members") to value(team.memberCount),
+                texts.get(player, "summary.online") to value(team.onlineCount),
+                texts.get(player, "summary.dungeons") to value(team.dungeonRuns),
+                texts.get(player, "summary.tier") to value(team.tier),
+                texts.get(player, "summary.points") to value(numbers.format(team.points)),
+                texts.get(player, "summary.buffs") to value(team.activeBuffs.size),
+            ), notice?.let { texts.get(player, it) })),
             buttons = buildList {
                 add(button("members", player, "nav.members", "nav.members-tooltip") { openMembers(player) })
                 add(button("allies", player, "nav.allies", "nav.allies-tooltip") { openAllies(player) })
@@ -85,35 +69,37 @@ internal class TeamDialogs(
                 add(button("dungeons", player, "nav.dungeons", "nav.dungeons-tooltip") { openDungeons(player) })
                 add(button("upgrades", player, "nav.upgrades", "nav.upgrades-tooltip") { openUpgrades(player) })
                 add(button("buffs", player, "nav.buffs", "nav.buffs-tooltip") { openBuffs(player) })
-                add(button("lands", player, "nav.lands", "nav.lands-tooltip") { openLands(player) })
+                add(button("lands", player, "nav.lands",
+                    if (lands == null) "notice.integration-missing" else "nav.lands-tooltip",
+                    mapOf("count" to linked.size)) { openLands(player) })
                 add(button("settings", player, "nav.settings", "nav.settings-tooltip") { openSettings(player) })
                 quickLands.forEachIndexed { index, land ->
-                    add(button("spawn_$index", player, "settlements.travel", "settlements.travel-tooltip",
-                        mapOf("land" to land.name)) { travelToLand(player, team.id, land.id) })
+                    add(button("spawn_$index", player, "summary.quick-travel", "summary.quick-tooltip",
+                        mapOf("land" to land.name, "members" to land.members)) { travelToLand(player, team.id, land.id) })
                 }
             },
-            exitButton = close(player), columns = 2,
-        ), reopen = { open(player) })
+            columns = 2,
+        ), reopen = { open(player) }, root = true)
     }
 
     private fun openEmpty(player: Player, notice: String?) {
         show(player, PaperDialogScreen(
-            id = "arcjustteams.empty",
+            id = "arcjustteams.root",
             title = texts.get(player, "title"),
-            body = listOfNotNull(noticeBody(player, notice), DialogTextLayout.modelBody(texts.get(player, "no-team"))),
+            body = listOfNotNull(noticeBody(player, notice), layout(player).guide(texts.get(player, "no-team"))),
             buttons = listOf(
                 button("create", player, "nav.create", "nav.create-tooltip") { openCreate(player) },
                 button("browse", player, "nav.browse", "nav.browse-tooltip") { openBrowse(player) },
             ),
-            exitButton = close(player), columns = 2,
-        ), reopen = { openEmpty(player, null) })
+            columns = 2,
+        ), reopen = { open(player) }, root = true)
     }
 
     private fun openCreate(player: Player, notice: String? = null, initialName: String = "", initialTag: String = "", pending: Boolean = false) {
         show(player, PaperDialogScreen(
             id = "arcjustteams.create",
             title = texts.get(player, "creation.title"),
-            body = listOfNotNull(noticeBody(player, notice), DialogTextLayout.modelBody(texts.get(player, "creation.intro"))),
+            body = listOfNotNull(noticeBody(player, notice), layout(player).guide(texts.get(player, "creation.intro"))),
             inputs = listOf(
                 PaperDialogTextInput(NAME_INPUT, texts.get(player, "creation.name"), initialName, 300, 16),
                 PaperDialogTextInput(TAG_INPUT, texts.get(player, "creation.tag"), initialTag, 300, 6),
@@ -130,64 +116,95 @@ internal class TeamDialogs(
                     }
                 }
             }),
-            exitButton = footer(player), columns = 1,
+            columns = 1,
         ), pending = pending)
     }
 
-    private fun openBrowse(player: Player, requestedPage: Int = 0, pending: Boolean = false) {
-        if (pending) return presentBrowse(player, requestedPage, true, browseSnapshot)
+    private fun pendingBrowse(player: Player) {
         show(player, PaperDialogScreen(
-            id = "arcjustteams.browse", title = texts.get(player, "browse.title"),
-            body = emptyList(), buttons = emptyList(), exitButton = footer(player), columns = 2,
+            id = "arcjustteams.browse", title = texts.get(player, "browse.title"), buttons = emptyList(),
         ), pending = true)
+    }
+
+    private fun openBrowse(player: Player, requestedPage: Int = 0, notice: String? = null) {
+        pendingBrowse(player)
         val generation = visitGeneration(player)
         val token = generation.current()
         teams.browseTeamsAsync().whenCompleteSync(tasks) { all, failure ->
             if (!player.isOnline) return@whenCompleteSync
             generation.ifCurrent(token) {
-                if (failure != null) open(player, "no-team")
-                else {
-                    browseSnapshot = all.orEmpty()
-                    presentBrowse(player, requestedPage, false, browseSnapshot)
-                }
+                if (failure != null) open(player, "browse.failed")
+                else presentBrowse(player, requestedPage, all.orEmpty(), notice)
             }
         }
     }
 
-    private fun presentBrowse(player: Player, requestedPage: Int, pending: Boolean, all: List<TeamBrowseSnapshot>) {
+    private fun presentBrowse(player: Player, requestedPage: Int, all: List<TeamBrowseSnapshot>, notice: String?) {
         val pages = maxOf(1, (all.size + 5) / 6)
         val page = requestedPage.coerceIn(0, pages - 1)
         val listed = all.subList(page * 6, minOf(all.size, page * 6 + 6))
-        val rows = listed.mapIndexed { index, team ->
-            texts.get(player, "browse.ranked-name", mapOf("rank" to page * 6 + index + 1, "tag" to team.tag, "team" to team.name)) to
-                texts.get(player, if (team.public) "browse.public" else "browse.private",
-                    mapOf("members" to team.members, "points" to numbers.format(team.points)))
-        }
+        val presentation = layout(player)
         val buttons = buildList {
             listed.forEachIndexed { index, team ->
-                add(button("join_$index", player, "browse.join", values = mapOf("team" to team.name)) {
-                    teams.join(player, team.name)
-                    openBrowse(player, page, pending = true)
-                    runLaterOpen(player, 20L) {
-                        open(player, if (teams.team(player.uniqueId) == null) "browse.requested" else "browse.joined")
-                    }
-                })
+                val values = mapOf("rank" to page * 6 + index + 1, "tag" to team.tag, "team" to team.name,
+                    "members" to team.members, "points" to numbers.format(team.points))
+                val heading = texts.get(player, "browse.ranked-name", values)
+                val action = texts.get(player, if (team.public) "browse.join-open" else "browse.join-private")
+                val info = texts.get(player, if (team.public) "browse.public" else "browse.private", values)
+                add(PaperDialogButton(
+                    PaperDialogActionId.of("join_$index"),
+                    presentation.clanEntry(heading, texts.get(player, "browse.join", values), action),
+                    Component.newline().append(heading).appendNewline().append(info).appendNewline(),
+                ) { joinClan(player, team, page) })
             }
             paging(player, page, pages, { openBrowse(player, it) }, this)
         }
         show(player, PaperDialogScreen(
-            id = "arcjustteams.browse", title = texts.get(player, "browse.title"),
-            body = listOf(DialogTextLayout.modelBody(texts.get(player, if (listed.isEmpty()) "browse.empty" else "browse.intro",
-                mapOf("page" to page + 1, "pages" to pages))), DialogTables.body(rows, headers = null, frame = DialogTables.Frame.COMMON, width = 320, columns = DialogTables.Columns.AUTO)),
-            buttons = buttons, exitButton = footer(player), columns = 2,
-        ), reopen = { openBrowse(player, page) }, pending = pending)
+            id = "arcjustteams.browse",
+            // A full page already uses all eight rows on the smallest GUI scale.
+            title = when {
+                notice != null -> texts.get(player, notice)
+                listed.isEmpty() -> texts.get(player, "browse.title")
+                else -> texts.get(player, "browse.intro", mapOf("page" to page + 1, "pages" to pages))
+            },
+            body = if (listed.isEmpty()) listOf(presentation.guide(texts.get(player, "browse.empty"))) else emptyList(),
+            buttons = buttons, columns = 1,
+        ), reopen = { openBrowse(player, page) })
+    }
+
+    private fun joinClan(player: Player, selected: TeamBrowseSnapshot, page: Int) {
+        pendingBrowse(player)
+        val generation = visitGeneration(player)
+        val token = generation.current()
+        teams.prepareJoinAsync(selected.name).whenCompleteSync(tasks) { found, failure ->
+            if (!player.isOnline) return@whenCompleteSync
+            generation.ifCurrent(token) {
+                when {
+                    !player.hasPermission("arcjustteams.use") -> runtime.close(player)
+                    teams.teamFor(player.uniqueId) != null -> open(player)
+                    failure != null || found != true || !teams.tryJoin(player, selected) ->
+                        openBrowse(player, page, "browse.unavailable")
+                    else -> runLaterOpen(player, 20L) {
+                        if (!player.isOnline) return@runLaterOpen
+                        if (!player.hasPermission("arcjustteams.use")) return@runLaterOpen runtime.close(player)
+                        val current = teams.team(player.uniqueId)
+                        when {
+                            current?.id == selected.id && player.uniqueId in current.memberIds -> open(player, "browse.joined")
+                            current != null -> open(player)
+                            teams.hasJoinRequest(player.uniqueId, selected) -> open(player, "browse.requested")
+                            else -> openBrowse(player, page, "browse.unconfirmed")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun openMembers(player: Player, requestedPage: Int = 0, notice: String? = null) {
         val team = teams.team(player.uniqueId) ?: return open(player)
         show(player, PaperDialogScreen(
             id = "arcjustteams.members", title = texts.get(player, "members.title"),
-            body = emptyList(), buttons = emptyList(), exitButton = footer(player), columns = 2,
+            body = emptyList(), buttons = emptyList(), columns = 2,
         ), pending = true)
         val generation = visitGeneration(player)
         val token = generation.current()
@@ -228,7 +245,7 @@ internal class TeamDialogs(
             id = "arcjustteams.members", title = texts.get(player, "members.title"),
             body = listOfNotNull(noticeBody(player, notice), DialogTextLayout.modelBody(texts.get(player, "members.intro",
                 mapOf("page" to page + 1, "pages" to pages))), DialogTables.body(rows, headers = null, frame = DialogTables.Frame.COMMON, width = 320, columns = DialogTables.Columns.AUTO)),
-            buttons = buttons, exitButton = footer(player), columns = 2,
+            buttons = buttons, columns = 2,
         ), reopen = { openMembers(player, page) })
     }
 
@@ -236,7 +253,7 @@ internal class TeamDialogs(
         val team = teams.team(player.uniqueId) ?: return open(player)
         show(player, PaperDialogScreen(
             id = "arcjustteams.member", title = texts.get(player, "members.member-title", mapOf("player" to previousName)),
-            body = emptyList(), buttons = emptyList(), exitButton = footer(player), columns = 2,
+            body = emptyList(), buttons = emptyList(), columns = 2,
         ), pending = true)
         val generation = visitGeneration(player)
         val token = generation.current()
@@ -268,7 +285,7 @@ internal class TeamDialogs(
                 texts.get(player, "members.player") to value(member.name),
                 texts.get(player, "members.role") to texts.get(player, "members.roles.${member.role}"),
                 texts.get(player, "members.status") to texts.get(player, if (member.online) "members.online" else "members.offline"),
-            ), headers = null, frame = DialogTables.Frame.COMMON, width = 300, columns = DialogTables.Columns.AUTO)), buttons = buttons, exitButton = footer(player), columns = 2,
+            ), headers = null, frame = DialogTables.Frame.COMMON, width = 300, columns = DialogTables.Columns.AUTO)), buttons = buttons, columns = 2,
         ), reopen = { openMember(player, member.id, member.name) })
     }
 
@@ -282,7 +299,7 @@ internal class TeamDialogs(
                 val target = Bukkit.getPlayerExact(name)
                 if (target == null) openInvite(player, "members.player-offline", name)
                 else { teams.invite(player, target); openMembers(player, notice = "members.invited") }
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ))
     }
 
@@ -291,7 +308,7 @@ internal class TeamDialogs(
         if (!teams.elevated(team, player.uniqueId)) return openMembers(player)
         show(player, PaperDialogScreen(
             id = "arcjustteams.requests", title = texts.get(player, "members.requests-title"),
-            body = emptyList(), buttons = emptyList(), exitButton = footer(player), columns = 2,
+            body = emptyList(), buttons = emptyList(), columns = 2,
         ), pending = true)
         val generation = visitGeneration(player)
         val token = generation.current()
@@ -314,6 +331,7 @@ internal class TeamDialogs(
         val body = listOf(DialogTextLayout.modelBody(texts.get(player,
             if (requests.isEmpty()) "members.requests-empty" else "members.requests-intro")))
         val footer = footer(player)
+        val presentation = layout(player)
         fun current(): Boolean = player.isOnline && generation.current() == token &&
             teams.teamFor(player.uniqueId) === team.raw && teams.elevated(team, player.uniqueId)
         nativeWork.submit(::current) {
@@ -326,8 +344,10 @@ internal class TeamDialogs(
             }
         }.thenCompose {
             // Model uniqueness validation is pure CPU; no player/native reads on this worker.
-            worker.submit { PaperDialogScreen(id = "arcjustteams.requests", title = title, body = body,
-                buttons = java.util.Collections.unmodifiableList(buttons), exitButton = footer, columns = 2) }
+            worker.submit {
+                presentation.present(PaperDialogScreen(id = "arcjustteams.requests", title = title, body = body,
+                    buttons = buttons, columns = 2), footer)
+            }
         }.whenCompleteSync(tasks) { screen, failure ->
             if (!player.isOnline) return@whenCompleteSync
             generation.ifCurrent(token) {
@@ -337,6 +357,7 @@ internal class TeamDialogs(
                     isCurrent = { player.isOnline && generation.current() == binding &&
                         teams.teamFor(player.uniqueId) === team.raw && teams.elevated(team, player.uniqueId) },
                     reopen = { openJoinRequests(player) },
+                    closeOnEscape = footer.closeDialogBeforeAction,
                     onDismiss = {
                         generation.invalidate()
                         visitGenerations.remove(player.uniqueId, generation)
@@ -363,7 +384,7 @@ internal class TeamDialogs(
             buttons = listOf(
                 button("accept", player, "members.accept") { update(true) },
                 button("deny", player, "members.deny") { update(false) },
-            ), exitButton = footer(player), columns = 2,
+            ), columns = 2,
         ))
     }
 
@@ -434,7 +455,7 @@ internal class TeamDialogs(
                 }
                 add(DialogTextLayout.modelBody(texts.get(player, status)))
             },
-            buttons = buttons, exitButton = footer(player), columns = 1,
+            buttons = buttons, columns = 1,
         ), reopen = { openUpgrades(player) })
     }
 
@@ -453,7 +474,7 @@ internal class TeamDialogs(
                     val result = teams.tryUpgrade(player)
                     openUpgrades(player, "upgrades.result.${result.name.lowercase()}")
                 }
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ))
     }
 
@@ -495,7 +516,7 @@ internal class TeamDialogs(
                     if (pages > 1) add(DialogTextLayout.modelBody(texts.get(player, "settlements.page",
                         mapOf("page" to page + 1, "pages" to pages))))
                 }
-            }, buttons = buttons, exitButton = footer(player), columns = 2,
+            }, buttons = buttons, columns = 2,
         ), reopen = { openLands(player, requestedPage = page) }, pending = pending)
     }
 
@@ -514,7 +535,7 @@ internal class TeamDialogs(
                 add(button("travel", player, "settlements.travel", "settlements.travel-tooltip",
                     mapOf("land" to land.name)) { travelToLand(player, team.id, land.id) })
                 if (owned) add(button("unlink", player, "settlements.unlink-title") { openUnlinkLand(player, land) })
-            }, exitButton = footer(player), columns = 1,
+            }, columns = 1,
         ), reopen = { openLand(player, landId) })
     }
 
@@ -597,7 +618,7 @@ internal class TeamDialogs(
                     if (dungeonParties.travel(player)) openDungeons(player, "dungeons.travelling")
                     else openDungeons(player, "dungeons.unavailable")
                 }
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ), reopen = { openDungeons(player) })
     }
 
@@ -632,7 +653,7 @@ internal class TeamDialogs(
             id = "arcjustteams.settings", title = texts.get(player, "settings.title"),
             body = listOfNotNull(noticeBody(player, notice), if (!editable) DialogTextLayout.modelBody(texts.get(player, "settings.forbidden")) else null,
                 DialogTables.body(rows, headers = null, frame = DialogTables.Frame.RARE, width = 320, columns = DialogTables.Columns.AUTO)),
-            buttons = buttons, exitButton = footer(player), columns = 2,
+            buttons = buttons, columns = 2,
         ), reopen = { openSettings(player) })
     }
 
@@ -645,7 +666,7 @@ internal class TeamDialogs(
             buttons = listOf(contextButton("save_tag", player, "settings.save") { context ->
                 val value = context.text(TAG_INPUT).orEmpty().trim()
                 teams.setTag(player, value)?.let { openTag(player, it, value) } ?: openSettings(player, "settings.saved")
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ))
     }
 
@@ -658,7 +679,7 @@ internal class TeamDialogs(
             buttons = listOf(contextButton("save_description", player, "settings.save") { context ->
                 val value = context.text(DESCRIPTION_INPUT).orEmpty().trim()
                 teams.setDescription(player, value)?.let { openDescription(player, it, value) } ?: openSettings(player, "settings.saved")
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ))
     }
 
@@ -695,7 +716,7 @@ internal class TeamDialogs(
                 add(DialogTextLayout.modelBody(texts.get(player, if (rows.isEmpty()) "allies.empty" else "allies.intro")))
                 if (rows.isNotEmpty()) add(DialogTables.body(rows, headers = null, frame = DialogTables.Frame.COMMON, width = 320, columns = DialogTables.Columns.AUTO))
                 if (!editable) add(DialogTextLayout.modelBody(texts.get(player, "allies.forbidden")))
-            }, buttons = buttons, exitButton = footer(player), columns = 2,
+            }, buttons = buttons, columns = 2,
         ), reopen = { openAllies(player) })
     }
 
@@ -706,7 +727,7 @@ internal class TeamDialogs(
             id = "arcjustteams.allies.add", title = texts.get(player, "allies.add-title"),
             body = emptyList(),
             inputs = listOf(PaperDialogTextInput(TEAM_INPUT, texts.get(player, "allies.team-input"), query, 300, 32)),
-            buttons = emptyList(), exitButton = footer(player), columns = 2,
+            buttons = emptyList(), columns = 2,
         ), pending = true)
         val generation = visitGeneration(player)
         val token = generation.current()
@@ -749,7 +770,7 @@ internal class TeamDialogs(
             body = listOfNotNull(noticeBody(player, notice), DialogTextLayout.modelBody(texts.get(player,
                 if (listed.isEmpty()) "allies.candidates-empty" else "allies.add-body", mapOf("page" to page + 1, "pages" to pages)))),
             inputs = listOf(PaperDialogTextInput(TEAM_INPUT, texts.get(player, "allies.team-input"), query, 300, 32)),
-            buttons = buttons, exitButton = footer(player), columns = 2,
+            buttons = buttons, columns = 2,
         ), reopen = { openAddAlly(player, query, page) })
     }
 
@@ -796,7 +817,7 @@ internal class TeamDialogs(
                             }
                         }
                     }
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ), pending = pending)
     }
 
@@ -820,7 +841,7 @@ internal class TeamDialogs(
                     openAllyRequest(player, id, pending = true)
                     runLaterOpen(player, 10L) { openAllies(player, "allies.changed") }
                 },
-            ), exitButton = footer(player), columns = 2,
+            ), columns = 2,
         ), pending = pending)
     }
 
@@ -840,7 +861,7 @@ internal class TeamDialogs(
         show(player, PaperDialogScreen(
             id = "arcjustteams.quests", title = texts.get(player, "quests.title"),
             body = listOf(DialogTextLayout.modelBody(texts.get(player, "quests.unavailable"))),
-            buttons = emptyList(), exitButton = footer(player), columns = 1,
+            buttons = emptyList(), columns = 1,
         ), reopen = { openQuests(player) })
     }
 
@@ -871,7 +892,7 @@ internal class TeamDialogs(
                         mapOf("buff" to buffName(player, buff), "cost" to numbers.format(buff.pointsCost))) { openBuff(player, buff.id) })
                 }
                 paging(player, page, pages, { openBuffs(player, it) }, this)
-            }, exitButton = footer(player), columns = 2,
+            }, columns = 2,
         ), reopen = { openBuffs(player, page) })
     }
 
@@ -905,7 +926,7 @@ internal class TeamDialogs(
                 button("configure", player, if (buff.active) "buffs.disable-open" else "buffs.enable-open") {
                     openBuffConfirm(player, team.id, buff)
                 },
-            ), exitButton = footer(player), columns = 1,
+            ), columns = 1,
         ), reopen = { openBuff(player, buffId) })
     }
 
@@ -931,7 +952,7 @@ internal class TeamDialogs(
                         openBuffs(player, notice = "buffs.result.$key")
                     }
                 }
-            }), exitButton = footer(player), columns = 1,
+            }), columns = 1,
         ), pending = pending)
     }
 
@@ -954,20 +975,27 @@ internal class TeamDialogs(
         id = id, title = texts.get(player, titleKey, values),
         body = listOf(DialogTextLayout.modelBody(texts.get(player, bodyKey, values))),
         buttons = listOf(button("confirm", player, confirmKey, values = values, action = action)),
-        exitButton = footer(player), columns = 1,
+        columns = 1,
     ), pending = pending)
 
-    private fun show(player: Player, screen: PaperDialogScreen, reopen: (() -> Unit)? = null, pending: Boolean = false) {
+    private fun show(
+        player: Player, screen: PaperDialogScreen, reopen: (() -> Unit)? = null,
+        pending: Boolean = false, root: Boolean = false,
+    ) {
         val generation = visitGeneration(player)
         generation.advance()
         val presented = if (pending) screen.copy(
-            body = screen.body + DialogTextLayout.modelBody(texts.get(player, "pending")),
+            body = screen.body + layout(player).notice(texts.get(player, "pending")),
             buttons = emptyList(),
         ) else screen
-        runtime.openInFlow(player, presented, reopen, {
+        // The hub follows ARC's preference. Children explicitly return to their visited parent.
+        val returning = runtime.willReturnAfterShow(player, presented, closeOnEscape = root && escapeCloses(player))
+        val exit = if (returning) footer(player) else close(player)
+        val rendered = layout(player).present(presented, exit)
+        runtime.openInFlow(player, rendered, reopen, {
             generation.invalidate()
             visitGenerations.remove(player.uniqueId, generation)
-        }, presented.exitButton?.closeDialogBeforeAction == true)
+        }, closeOnEscape = exit.closeDialogBeforeAction)
     }
 
     private fun runLaterOpen(player: Player, delayTicks: Long, action: () -> Unit) {
@@ -990,12 +1018,12 @@ internal class TeamDialogs(
         action: () -> Unit,
     ) = PaperDialogButton(
         id = PaperDialogActionId.of(id), label = texts.get(player, key, values),
-        tooltip = tooltipKey?.let { texts.get(player, it, values) } ?: Component.empty(), width = 230,
+        tooltip = tooltipKey?.let { texts.get(player, it, values) } ?: Component.empty(),
         closeDialogBeforeAction = false, onClick = { action() },
     )
 
     private fun contextButton(id: String, player: Player, key: String, action: (PaperDialogClickContext) -> Unit) =
-        PaperDialogButton(PaperDialogActionId.of(id), texts.get(player, key), width = 300, closeDialogBeforeAction = false, onClick = action)
+        PaperDialogButton(PaperDialogActionId.of(id), texts.get(player, key), onClick = action)
 
     private fun toggle(id: String, player: Player, key: String, enabled: Boolean, action: () -> Unit) =
         button(id, player, "$key.${if (enabled) "on" else "off"}", action = action)
@@ -1009,7 +1037,7 @@ internal class TeamDialogs(
         if (page < pages - 1) destination += button("next", player, "nav.next") { open(page + 1) }
     }
 
-    private fun noticeBody(player: Player, key: String?) = key?.let { DialogTextLayout.modelBody(texts.get(player, it)) }
+    private fun noticeBody(player: Player, key: String?) = key?.let { layout(player).notice(texts.get(player, it)) }
     private fun field(player: Player, key: String, icon: DialogDecoration.FieldIcon) =
         DialogDecoration.fieldLabel(icon, texts.get(player, key))
     private fun stateKey(enabled: Boolean) = if (enabled) "state.on" else "state.off"

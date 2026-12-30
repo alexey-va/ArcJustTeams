@@ -34,7 +34,7 @@ class TeamAllySuggestionsTest {
 
                 fixture.browseCandidates()
                 assertEquals(listOf("#2 Silver Wolves ›", "#7 Iron Hawks ›"),
-                    fixture.screen.buttons.filter { it.id.value.startsWith("candidate_") }.map { plain(it.label) })
+                    fixture.screen.buttons.filter { it.id.value.startsWith("candidate_") }.map { plain(it.label).replace(Regex("\\p{Co}"), "") })
                 fixture.click("candidate_0")
                 assertEquals("arcjustteams.allies.propose", fixture.screen.id)
                 assertTrue("Silver Wolves" in fixture.body)

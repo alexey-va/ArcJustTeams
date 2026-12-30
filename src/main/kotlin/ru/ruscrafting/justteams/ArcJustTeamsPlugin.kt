@@ -1,5 +1,6 @@
 package ru.ruscrafting.justteams
 
+import net.luckperms.api.LuckPerms
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -93,7 +94,12 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener {
             logger = logger,
             onArrival = { player, result -> activeDialogs.showDungeonPartyArrival(player, result) },
         ))
-        activeDialogs = TeamDialogs(dialogRuntime, texts, teams, lands, landReconciler, tasks, minimum, dungeonParties, nativeWork, worker)
+        activeDialogs = TeamDialogs(dialogRuntime, texts, teams, lands, landReconciler, tasks, minimum, dungeonParties,
+            nativeWork, worker, escapeCloses = { player ->
+                server.pluginManager.isPluginEnabled("LuckPerms") &&
+                    server.servicesManager.load(LuckPerms::class.java)?.userManager?.getUser(player.uniqueId)
+                        ?.cachedData?.metaData?.getMetaValue("arc-menu-escape").equals("close", ignoreCase = true)
+            }, layout = { TeamDialogLayout.forStatus(it.resourcePackStatus) })
         dialogs = activeDialogs
         server.pluginManager.registerEvents(this, this)
         landReconciler?.let {
