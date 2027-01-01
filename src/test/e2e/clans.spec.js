@@ -64,7 +64,7 @@ async function checkNameplate(viewer, target, tagged) {
   assert.fail(`${viewer.username} expected one ${tagged ? 'clan' : 'untagged'} nameplate for ${target.username}, saw ${plates.length} displays`);
 }
 
-test('A private clan requires owner approval and keeps distinct roster permissions after rejoin', async ({ player: owner, createPlayer }) => {
+test('A private clan keeps membership and permissions without repeating an invite after request approval and rejoin', async ({ player: owner, createPlayer }) => {
   const member = await createPlayer({ username: 'RiverGuest' });
   const clan = { name: 'RiverWatch', tag: 'RIV' };
   try {
@@ -77,6 +77,17 @@ test('A private clan requires owner approval and keeps distinct roster permissio
     assert.match(JSON.stringify(hub.title), /RiverWatch/);
     assert.match(JSON.stringify(hub.title), /RIV/);
 
+    const owners = await follow(owner, hub, 'members', 'requests');
+    assert.ok(button(owners, 'invite') && button(owners, 'disband') && !button(owners, 'leave'));
+    const formInvite = await follow(owner, owners, 'invite', 'invite_submit');
+    const invitation = /You have been invited to join RiverWatch\./;
+    const beforeInvite = member.getMessageBufferIndex();
+    const invited = await follow(owner, formInvite, 'invite_submit', 'requests', { player: member.username });
+    await expect(member).toHaveReceivedMessage(invitation, { since: beforeInvite });
+    // Login cleanup must keep a real invitation while the guest is still unaffiliated.
+    await member.rejoin({ timeout: 20000, clearMessages: true });
+    await expect(member).toHaveReceivedMessage(invitation, { since: 0 });
+
     const visitor = await open(member, 'browse');
     const catalog = await follow(member, visitor, 'browse', 'join_0');
     assert.match(JSON.stringify(button(catalog, 'join_0').label), /RiverWatch/);
@@ -86,19 +97,25 @@ test('A private clan requires owner approval and keeps distinct roster permissio
     await checkNameplate(owner, member, false);
     await checkNameplate(member, owner, true);
 
-    const owners = await follow(owner, hub, 'members', 'requests');
-    assert.ok(button(owners, 'invite') && button(owners, 'disband') && !button(owners, 'leave'));
-    const inbox = await follow(owner, owners, 'requests', 'request_0');
+    const inbox = await follow(owner, invited, 'requests', 'request_0');
     assert.match(JSON.stringify(button(inbox, 'request_0').label), /RiverGuest/);
     const request = await follow(owner, inbox, 'request_0', 'accept');
     assert.ok(button(request, 'deny'));
     const since = member.getMessageBufferIndex();
     click(owner, request, 'accept');
     await expect(member).toHaveReceivedMessage(/You have joined the team RiverWatch\./, { since });
+    assert.doesNotMatch(member.messageBuffer.join('\n'), /denied the invitation/);
 
     const uuid = member.bot.player.uuid;
-    await member.rejoin({ timeout: 20000 });
+    await member.rejoin({ timeout: 20000, clearMessages: true });
     assert.equal(member.bot.player.uuid, uuid);
+    // justTeams checks pending invites 40 ticks after login.
+    await member.bot.waitForTicks(60);
+    const loginMessages = member.messageBuffer.join('\n');
+    assert.doesNotMatch(loginMessages, invitation);
+    assert.doesNotMatch(loginMessages, /pending team invitations?\b/);
+    assert.doesNotMatch(loginMessages, /denied the invitation/);
+    assert.doesNotMatch(owner.messageBuffer.join('\n'), /denied the team invitation/);
     const joined = await open(member, 'members');
     assert.match(JSON.stringify(joined.title), /RiverWatch/);
     const roster = await follow(member, joined, 'members', 'leave');

@@ -189,7 +189,10 @@ internal class TeamDialogs(
                         if (!player.hasPermission("arcjustteams.use")) return@runLaterOpen runtime.close(player)
                         val current = teams.team(player.uniqueId)
                         when {
-                            current?.id == selected.id && player.uniqueId in current.memberIds -> open(player, "browse.joined")
+                            current?.id == selected.id && player.uniqueId in current.memberIds -> {
+                                teams.clearOwnInvite(player.uniqueId)
+                                open(player, "browse.joined")
+                            }
                             current != null -> open(player)
                             teams.hasJoinRequest(player.uniqueId, selected) -> open(player, "browse.requested")
                             else -> openBrowse(player, page, "browse.unconfirmed")

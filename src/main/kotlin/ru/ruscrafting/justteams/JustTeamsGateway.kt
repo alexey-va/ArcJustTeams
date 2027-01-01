@@ -5,10 +5,12 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.sql.Connection
 import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import ru.arc.core.BoundedAsyncExecutor
 import ru.arc.core.BudgetedTaskQueue
 import ru.arc.paper.player.PaperOfflinePlayerData
@@ -81,6 +83,43 @@ internal class JustTeamsGateway(
     private val buffManager: Any? = justTeams.call("getTeamBuffManager")
     private val logger = Bukkit.getLogger()
     private val landRevisions = mutableMapOf<Int, Long>()
+    private val inviteCleanupFailed = AtomicBoolean()
+    private val inviteStorage = try {
+        val manager = justTeams.javaClass.getMethod("getStorageManager").invoke(justTeams)
+        val storage = manager?.javaClass?.getMethod("getStorage")?.invoke(manager)
+        storage?.takeIf { Connection::class.java.isAssignableFrom(it.javaClass.getMethod("getConnection").returnType) }
+    } catch (_: ReflectiveOperationException) {
+        null
+    }.also {
+        if (it == null) logger.warning("Own-clan invite cleanup unavailable: missing justTeams connection provider")
+    }
+
+    // A native denial would notify both the member and the officers that the member declined.
+    // Match persisted membership in the DELETE itself, never a cached team or a display name.
+    fun clearOwnInvite(playerId: UUID) {
+        val storage = inviteStorage ?: return
+        worker.submit<Unit> {
+            val removed = (storage.call("getConnection") as Connection).use { connection ->
+                check(connection.autoCommit)
+                connection.prepareStatement(
+                    "DELETE FROM donut_team_invites WHERE player_uuid = ? AND team_id = " +
+                        "(SELECT team_id FROM donut_team_members WHERE player_uuid = ?)",
+                ).use { statement ->
+                    statement.queryTimeout = 2
+                    statement.setString(1, playerId.toString())
+                    statement.setString(2, playerId.toString())
+                    statement.executeUpdate()
+                }
+            }
+            // The native suggestions/menu cache can already contain the old invitation.
+            if (removed > 0) teamManager.call("refreshPlayerInvitesFromDatabase", playerId)
+        }.whenComplete { _, failure ->
+            if (failure == null) inviteCleanupFailed.set(false)
+            else if (inviteCleanupFailed.compareAndSet(false, true)) {
+                logger.warning("Own-clan invite cleanup failed (${failure.javaClass.simpleName}), will recheck on login")
+            }
+        }
+    }
 
     fun team(playerId: UUID): TeamSnapshot? = teamManager.call("getPlayerTeamCached", playerId)?.let(::snapshot)
 
@@ -315,7 +354,10 @@ internal class JustTeamsGateway(
     fun demote(player: Player, target: UUID) = teamManager.call("demotePlayer", player, target)
     fun leave(player: Player) = teamManager.call("leaveTeam", player)
     fun disband(player: Player) = teamManager.call("disbandTeam", player)
-    fun acceptJoinRequest(team: TeamSnapshot, target: UUID) = teamManager.call("acceptJoinRequest", team.raw, target)
+    fun acceptJoinRequest(team: TeamSnapshot, target: UUID) {
+        teamManager.call("acceptJoinRequest", team.raw, target)
+        clearOwnInvite(target)
+    }
     fun denyJoinRequest(team: TeamSnapshot, target: UUID) = teamManager.call("denyJoinRequest", team.raw, target)
 
     fun setTag(player: Player, value: String): String? {

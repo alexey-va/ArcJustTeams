@@ -158,6 +158,7 @@ class TeamDialogsPresentationTest {
             every { teams.browseTeamsAsync() } returns CompletableFuture.completedFuture(listOf(selected))
             every { teams.prepareJoinAsync(selected.name) } returns CompletableFuture.completedFuture(true)
             every { teams.tryJoin(player, selected) } returns true
+            every { teams.clearOwnInvite(player.uniqueId) } returns Unit
             val runtime = mockk<PaperDialogRuntime>(relaxed = true)
             lateinit var screen: PaperDialogScreen
             every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screen = secondArg() }
@@ -180,6 +181,7 @@ class TeamDialogsPresentationTest {
                     assertEquals(actual == joined, screen.body.any { "Ты вступил в клан" in plain(it.text) })
                     if (actual == joined) export(screen, "browse-joined")
                 }
+                verify(exactly = 1) { teams.clearOwnInvite(player.uniqueId) }
                 val lookup = CompletableFuture<Boolean>()
                 every { teams.prepareJoinAsync(selected.name) } returns lookup
                 beginJoin()

@@ -5,6 +5,7 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
+import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.plugin.java.JavaPlugin
 import ru.arc.config.EmptyConfig
 import ru.arc.core.LifecycleTaskScope
@@ -176,6 +177,13 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener {
             ?: CompletableFuture.completedFuture(Unit)), "nameplates" to
             (plates?.cleanup ?: CompletableFuture.completedFuture<Void>(null)), "buffs" to
             (teams?.cleanup ?: CompletableFuture.completedFuture<Void>(null)))
+    }
+
+    // Native commands and other servers can add members without going through our dialogs.
+    // Start before justTeams reloads and announces outstanding invitations at login + 40 ticks.
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onClanArrival(event: PlayerJoinEvent) {
+        if (ready) teamsRuntime?.clearOwnInvite(event.player.uniqueId)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
