@@ -1,5 +1,6 @@
 package ru.ruscrafting.justteams
 
+import me.clip.placeholderapi.PlaceholderAPI
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.lang.reflect.Field
@@ -84,6 +85,15 @@ internal class JustTeamsGateway(
     fun team(playerId: UUID): TeamSnapshot? = teamManager.call("getPlayerTeamCached", playerId)?.let(::snapshot)
 
     fun teamFor(playerId: UUID): Any? = teamManager.call("getPlayerTeamCached", playerId)
+
+    /** Native unframed tag keeps gradients, inline colors and justTeams' disguise/visibility rules. */
+    fun tabClan(player: Player): TabClan? {
+        check(Bukkit.isPrimaryThread()) { "TAB clan must be captured on the gameplay thread" }
+        val team = teamFor(player.uniqueId) ?: return null
+        val tag = PlaceholderAPI.setPlaceholders(player, COLORED_TAG)
+        if (tag.isBlank() || tag == COLORED_TAG) return null
+        return TabClan(teamId(team), tag)
+    }
 
     /** Small immutable combat/identity view; never loads storage or enumerates members. */
     fun nameplateTeam(playerId: UUID): TeamNameplateTeam? {
@@ -441,6 +451,7 @@ internal class JustTeamsGateway(
     }
 
     companion object {
+        private const val COLORED_TAG = "%justteams_colored_tag%"
         private data class MethodKey(val owner: Class<*>, val name: String, val arguments: List<Class<*>>)
         private data class FieldKey(val owner: Class<*>, val name: String)
         private val methods = ConcurrentHashMap<MethodKey, Method>()

@@ -12,10 +12,12 @@ private val rankLegacy = LegacyComponentSerializer.builder().character('&').hexC
 
 internal data class TeamNameplateIdentity(val rank: Component, val name: Component)
 
-/** Resolve the trusted rank prefix on Paper's primary thread; the real nickname is always literal. */
+/** Resolve the trusted rank prefix on Paper's primary thread. */
+internal fun teamRankPrefix(target: Player): String = PlaceholderAPI.setPlaceholders(target, RANK_PREFIX)
+    .filterNot(Char::isISOControl).trim().takeUnless { it == RANK_PREFIX }.orEmpty()
+
 internal fun teamNameplateIdentity(target: Player): TeamNameplateIdentity {
-    val prefix = PlaceholderAPI.setPlaceholders(target, RANK_PREFIX)
-        .filterNot(Char::isISOControl).trim().takeUnless { it == RANK_PREFIX }.orEmpty()
+    val prefix = teamRankPrefix(target)
     return TeamNameplateIdentity(
         rankLegacy.deserialize(prefix.replace('§', '&')),
         Component.text(target.name, NamedTextColor.WHITE),

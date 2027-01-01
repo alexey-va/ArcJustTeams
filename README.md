@@ -50,6 +50,12 @@ keeps that tag hidden while ArcOrigin shows the nickname on its public notice.
 Event claims and unavailable capture restore the native identity. Source-backed
 previews do not establish client appearance.
 
+The separate `%arcjustteams_tab_suffix%` placeholder returns the complete, bracket-free player-list
+suffix. It measures the rank badge, CMI nickname (including AFK styling) and clan tag against the
+RusCrafting pack. Native `%justteams_colored_tag%` supplies explicit colors, gradients and visibility.
+Uncolored tags use a stable pseudorandom palette keyed by the native clan ID, including existing
+clans. No team record is modified. The chat and overhead formats are independent of this suffix.
+
 The complete display follows the native nickname's world anchor with one-tick
 position interpolation. Rank, optional clan, nickname and compact health row
 share its camera plane, full text brightness, shadow and background. Rank is

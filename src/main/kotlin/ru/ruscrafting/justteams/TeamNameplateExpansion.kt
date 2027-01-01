@@ -5,10 +5,11 @@ import org.bukkit.OfflinePlayer
 import org.bukkit.plugin.Plugin
 import java.util.UUID
 
-/** TAB may request off-thread; [ready] must only read the published online-target snapshot. */
+/** TAB may request off-thread. Both callbacks read only published online-target snapshots. */
 internal class TeamNameplateExpansion(
     private val plugin: Plugin,
     private val ready: (UUID) -> Boolean,
+    private val tabSuffix: (UUID) -> String,
 ) : PlaceholderExpansion(), AutoCloseable {
     @Volatile private var closed = false
 
@@ -16,10 +17,12 @@ internal class TeamNameplateExpansion(
     override fun getAuthor(): String = "RusCrafting"
     override fun getVersion(): String = plugin.pluginMeta.version
     override fun persist(): Boolean = true
-    override fun getPlaceholders(): List<String> = listOf("%arcjustteams_nameplate_ready%")
+    override fun getPlaceholders(): List<String> = listOf("%arcjustteams_nameplate_ready%", "%arcjustteams_tab_suffix%")
 
-    override fun onRequest(player: OfflinePlayer?, params: String): String =
-        (!closed && params == "nameplate_ready" && player != null && ready(player.uniqueId)).toString()
+    override fun onRequest(player: OfflinePlayer?, params: String): String = when (params) {
+        "tab_suffix" -> if (closed || player == null) "" else tabSuffix(player.uniqueId)
+        else -> (!closed && params == "nameplate_ready" && player != null && ready(player.uniqueId)).toString()
+    }
 
     override fun close() {
         if (closed) return
