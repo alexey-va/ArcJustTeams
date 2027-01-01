@@ -26,12 +26,19 @@ private val tabBadge = Regex("[\uE29C\uE5A1-\uE5AC\uE5AF]")
 private const val BADGE_WIDTH = 47
 private const val SPACE_WIDTH = 4
 private const val MIN_GAP = 4
-// TAB adds one space. CMI allows 16 nickname characters (7 px bold), justTeams 6 plain letters.
-private const val ROW_WIDTH = BADGE_WIDTH + SPACE_WIDTH + 16 * 7 + MIN_GAP + 6 * 6
+// Reject outliers when choosing a shared edge. Never reserve this width in advance.
+internal const val MAX_TAB_EDGE = BADGE_WIDTH + SPACE_WIDTH + 16 * 7 + MIN_GAP + 6 * 6
 
-internal fun teamTabSuffix(prefix: String, nickname: String, tag: String, color: String): String {
-    if (tag.isBlank()) return ""
+internal class TeamTabRow(val edge: Int, private val tag: String) {
+    fun suffix(commonEdge: Int): String {
+        if (tag.isEmpty()) return ""
+        val extra = if (edge == 0) 0 else (commonEdge - edge).coerceAtLeast(0)
+        val padding = plainText.serialize(DialogTextLayout.spacing.padding(MIN_GAP + extra))
+        return "&r$padding$tag&r"
+    }
+}
 
+internal fun measureTabRow(prefix: String, nickname: String, tag: String, color: String): TeamTabRow {
     // The core font snapshot predates these badges. A single space retains their bold offset.
     var badgeCorrection = 0
     val measuredPrefix = tabBadge.replace(prefix) {
@@ -42,10 +49,11 @@ internal fun teamTabSuffix(prefix: String, nickname: String, tag: String, color:
     val clan = tabLegacy.deserialize(tag.replace('§', '&').replace(decorations, ""))
         .colorIfAbsent(TextColor.fromHexString(color))
     val text = plainText.serialize(clan)
-    if (text.isBlank() || text.any { it.isISOControl() || it in "<>%" }) return ""
-    val row = Component.empty().append(identity).append(clan)
-    val width = DialogTextLayout.naturalWidth(row)
-    val gap = if (width == null) MIN_GAP else (ROW_WIDTH - width - badgeCorrection).coerceAtLeast(MIN_GAP)
-    val padding = plainText.serialize(DialogTextLayout.spacing.padding(gap))
-    return "&r$padding${tabLegacy.serialize(clan)}&r"
+    val tagged = text.isNotBlank() && text.none { it.isISOControl() || it in "<>%" }
+    val row = if (tagged) Component.empty().append(identity).append(clan) else identity
+    // Velocity adds a trailing space before ping only to rows with a tag.
+    val edge = DialogTextLayout.naturalWidth(row)?.let {
+        it + badgeCorrection + (if (tagged) MIN_GAP else -SPACE_WIDTH)
+    }
+    return TeamTabRow(edge?.takeIf { it in 1..MAX_TAB_EDGE } ?: 0, if (tagged) tabLegacy.serialize(clan) else "")
 }

@@ -7,5 +7,6 @@ capabilities = [
   "localized-text",
   "logging",
   "paper-testing",
+  "redis-networking",
   "runtime",
 ]

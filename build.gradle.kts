@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.ruscrafting"
-version = "0.3.45"
+version = "0.3.46"
 description = "Native team hub and Lands/EliteMobs bridge for justTeams"
 
 repositories {
@@ -23,11 +23,18 @@ repositories {
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(25)) } }
 kotlin { jvmToolchain(25) }
 
+val integration = sourceSets.create("integrationTest") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+kotlin.target.compilations.getByName("integrationTest").associateWith(kotlin.target.compilations.getByName("main"))
+
 dependencies {
     implementation(kotlin("stdlib"))
     implementation("ru.ruscrafting.arc:arc-core:2.7.117")
     implementation("ru.ruscrafting.arc:arc-core-logging:2.7.117")
     implementation("ru.ruscrafting.arc:arc-core-paper:2.7.117")
+    implementation("ru.ruscrafting.arc:arc-core-redis:2.7.117") { isTransitive = false }
     implementation("ru.ruscrafting.arc:arc-core-menu:2.7.117")
     implementation("ru.ruscrafting.arc:arc-core-paper-menu:2.7.117")
     compileOnly("ru.ruscrafting.arc:arc-core-paper-api:2.7.117")
@@ -47,6 +54,10 @@ dependencies {
     testImplementation("ru.ruscrafting.arc:arc-ranks-api:0.1.3")
     testImplementation("ru.ruscrafting.arc:arc-dungeons-api:0.1.2")
     testImplementation("ru.ruscrafting.thirdparty:placeholderapi:2.11.5")
+    configurations["integrationTestImplementation"].extendsFrom(configurations["testImplementation"])
+    configurations["integrationTestRuntimeOnly"].extendsFrom(configurations["testRuntimeOnly"])
+    "integrationTestImplementation"("ru.ruscrafting.arc:arc-core-integration-testing:2.7.117")
+    "integrationTestImplementation"("ru.ruscrafting.arc:arc-core-redis:2.7.117")
 }
 
 tasks {
@@ -55,6 +66,13 @@ tasks {
         filesMatching("plugin.yml") { expand("version" to project.version) }
     }
     test { useJUnitPlatform() }
+    register<Test>("integrationTest") {
+        group = "verification"
+        testClassesDirs = integration.output.classesDirs
+        classpath = integration.runtimeClasspath
+        useJUnitPlatform()
+        shouldRunAfter(test)
+    }
     jar { archiveClassifier.set("plain") }
     shadowJar {
         archiveClassifier.set("")

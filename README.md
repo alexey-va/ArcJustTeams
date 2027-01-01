@@ -52,7 +52,10 @@ previews do not establish client appearance.
 
 The separate `%arcjustteams_tab_suffix%` placeholder returns the complete, bracket-free player-list
 suffix. It measures the rank badge, CMI nickname (including AFK styling) and clan tag against the
-RusCrafting pack. Native `%justteams_colored_tag%` supplies explicit colors, gradients and visibility.
+RusCrafting pack. Tags align to the widest current row, with a minimum gap of one space.
+Spawn and Survival exchange just their local maximum and an ephemeral sender ID once a second
+via ARC pub/sub. After three seconds without an update, only local rows determine the width.
+Native `%justteams_colored_tag%` supplies explicit colors, gradients and visibility.
 Uncolored tags use a stable pseudorandom palette keyed by the native clan ID, including existing
 clans. No team record is modified. The chat and overhead formats are independent of this suffix.
 

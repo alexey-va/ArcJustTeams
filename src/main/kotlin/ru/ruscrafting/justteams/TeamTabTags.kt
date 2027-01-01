@@ -11,16 +11,17 @@ import ru.arc.core.BudgetedTaskQueue
 import ru.arc.paper.menu.DialogTextLayout
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
 
 /** Separate from overhead visibility. Only the server thread resolves native and PAPI values. */
 internal class TeamTabTags(
     private val plugin: Plugin,
     private val work: BudgetedTaskQueue,
+    private val sharedEdge: (Int) -> Int = { it },
     private val clanFor: (Player) -> TabClan?,
 ) : Listener {
-    private val suffixes = ConcurrentHashMap<UUID, String>()
+    @Volatile private var suffixes: Map<UUID, String> = emptyMap()
+    private val rows = mutableMapOf<UUID, TeamTabRow>()
     private var refresh: CompletableFuture<Unit>? = null
     private var reported = false
 
@@ -33,11 +34,14 @@ internal class TeamTabTags(
 
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
-        suffixes.remove(event.player.uniqueId)
+        val id = event.player.uniqueId
+        rows.remove(id)
+        suffixes = suffixes - id
     }
 
     fun refresh() {
         if (refresh?.isDone == false) return
+        rows.clear()
         val players = plugin.server.onlinePlayers.toList().iterator()
         var firstFailure: Exception? = null
         refresh = work.submit({ plugin.isEnabled }) {
@@ -45,18 +49,24 @@ internal class TeamTabTags(
             val player = players.next()
             if (player.isOnline) {
                 try {
-                    val clan = clanFor(player)
-                    if (clan == null) suffixes.remove(player.uniqueId)
-                    else suffixes[player.uniqueId] = teamTabSuffix(
-                        teamRankPrefix(player), tabNickname(player), clan.tag, tabClanColor(clan.id),
+                    if (player.getMetadata("vanished").any { it.asBoolean() }) return@submit !players.hasNext()
+                    val prefix = teamRankPrefix(player)
+                    val bot = '\uE5AA' in prefix
+                    val clan = if (bot) null else clanFor(player)
+                    rows[player.uniqueId] = measureTabRow(
+                        prefix, if (bot) player.name else tabNickname(player),
+                        clan?.tag.orEmpty(), clan?.let { tabClanColor(it.id) }.orEmpty(),
                     )
                 } catch (failure: Exception) {
-                    suffixes.remove(player.uniqueId)
                     if (firstFailure == null) firstFailure = failure
                 }
             }
             !players.hasNext()
         }.whenComplete { _, queueFailure ->
+            if (plugin.isEnabled && queueFailure == null) {
+                val edge = sharedEdge(rows.values.maxOfOrNull { it.edge } ?: 0)
+                suffixes = rows.mapValues { it.value.suffix(edge) }
+            }
             val failure = queueFailure ?: firstFailure
             if (plugin.isEnabled && failure != null && !reported) {
                 plugin.logger.log(Level.WARNING, "Could not capture clan tag for TAB. Retrying next pass.", failure)

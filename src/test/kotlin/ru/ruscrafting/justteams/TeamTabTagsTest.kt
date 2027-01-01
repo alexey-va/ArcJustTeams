@@ -29,7 +29,7 @@ class TeamTabTagsTest {
             try {
                 var afk = false
                 val prefix = "&f\uE5AB&r"
-                for (target in listOf(first, second)) {
+                for (target in listOf(first, second, nobody)) {
                     every { PlaceholderAPI.setPlaceholders(target, "%luckperms_prefix%") } returns prefix
                     every { PlaceholderAPI.setPlaceholders(target, "%cmi_user_afk%") } answers { if (afk) "§6Да" else "Нет" }
                     every { PlaceholderAPI.setPlaceholders(target, "%cmi_user_nickname%") } returns "&l${target.name}"
@@ -52,22 +52,27 @@ class TeamTabTagsTest {
                             paper.server.scheduler.performTicks(8)
                         }
                         refresh()
-                        val bold = teamTabSuffix(prefix, "&lGrocerMC", "TST", tabClanColor(1))
+                        val boldEdge = measureTabRow(prefix, "&l${second.name}", "§aMIR", tabClanColor(2)).edge
+                        val bold = measureTabRow(prefix, "&lGrocerMC", "TST", tabClanColor(1)).suffix(boldEdge)
                         assertEquals(bold, CompletableFuture.supplyAsync { tags.suffix(playerId) }.join())
                         assertEquals("", tags.suffix(nobody.uniqueId))
                         broken = true
                         afk = true
                         refresh()
                         assertEquals("", tags.suffix(playerId))
-                        assertEquals(teamTabSuffix(prefix, second.name, "§aMIR", tabClanColor(2)), tags.suffix(second.uniqueId))
+                        assertEquals(measureTabRow(prefix, second.name, "§aMIR", tabClanColor(2)).suffix(150), tags.suffix(second.uniqueId))
                         broken = false
                         refresh()
-                        assertEquals(teamTabSuffix(prefix, first.name, "TST", tabClanColor(1)), tags.suffix(playerId))
+                        val short = measureTabRow(prefix, first.name, "TST", tabClanColor(1))
+                        assertEquals(short.suffix(150), tags.suffix(playerId))
+                        tags.onQuit(mockk<PlayerQuitEvent> { every { player } returns second })
+                        assertEquals("", tags.suffix(second.uniqueId))
+                        second.disconnect()
+                        refresh()
+                        assertEquals(short.suffix(121), tags.suffix(playerId))
                         joined = false
                         refresh()
                         assertEquals("", tags.suffix(playerId))
-                        tags.onQuit(mockk<PlayerQuitEvent> { every { player } returns second })
-                        assertEquals("", tags.suffix(second.uniqueId))
                     }
                 }
             } finally {

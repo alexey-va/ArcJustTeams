@@ -82,7 +82,7 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener {
         nameplates = lifecycle.own(TeamNameplateRuntime(this, teams, texts, BukkitTaskScheduler(this), nativeWork,
             pvpCheck, ::teamNameplateIdentity, options,
             PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options), packets::closeAsync))
-        val tags = TeamTabTags(this, nativeWork, teams::tabClan)
+        val tags = TeamTabTags(this, nativeWork, sharedTabEdge(this, worker, lifecycle), teams::tabClan)
         server.pluginManager.registerEvents(tags, this)
         checkNotNull(tasks.runTimer(0L, 20L, tags::refresh))
         lifecycle.own(TeamNameplateExpansion(this,
