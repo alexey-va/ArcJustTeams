@@ -13,14 +13,14 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
 
-/** Separate from overhead visibility. Only the server thread resolves native and PAPI values. */
+/** Resolve native and PAPI values on Paper once, then publish all three presentations together. */
 internal class TeamTabTags(
     private val plugin: Plugin,
     private val work: BudgetedTaskQueue,
     private val sharedEdge: (Int) -> Int = { it },
     private val clanFor: (Player) -> TabClan?,
 ) : Listener {
-    @Volatile private var suffixes: Map<UUID, String> = emptyMap()
+    @Volatile private var published: Map<UUID, ClanTagView> = emptyMap()
     private val rows = mutableMapOf<UUID, TeamTabRow>()
     private var refresh: CompletableFuture<Unit>? = null
     private var reported = false
@@ -30,13 +30,13 @@ internal class TeamTabTags(
         DialogTextLayout.naturalWidth(Component.space())
     }
 
-    fun suffix(id: UUID): String = suffixes[id].orEmpty()
+    fun view(id: UUID): ClanTagView? = published[id]
 
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
         val id = event.player.uniqueId
         rows.remove(id)
-        suffixes = suffixes - id
+        published = published - id
     }
 
     fun refresh() {
@@ -56,7 +56,7 @@ internal class TeamTabTags(
                     rows[player.uniqueId] = measureTabRow(
                         prefix, if (bot) player.name else tabNickname(player),
                         clan?.tag.orEmpty(), clan?.let { tabClanColor(it.id) }.orEmpty(),
-                            clan?.background ?: TabBackground.NONE,
+                        clan?.background ?: TabBackground.NONE,
                     )
                 } catch (failure: Exception) {
                     if (firstFailure == null) firstFailure = failure
@@ -66,11 +66,13 @@ internal class TeamTabTags(
         }.whenComplete { _, queueFailure ->
             if (plugin.isEnabled && queueFailure == null) {
                 val edge = sharedEdge(rows.values.maxOfOrNull { it.edge } ?: 0)
-                suffixes = rows.mapValues { it.value.suffix(edge) }
+                published = buildMap {
+                    for ((id, row) in rows) row.publish(edge)?.let { put(id, it) }
+                }
             }
             val failure = queueFailure ?: firstFailure
             if (plugin.isEnabled && failure != null && !reported) {
-                plugin.logger.log(Level.WARNING, "Could not capture clan tag for TAB. Retrying next pass.", failure)
+                plugin.logger.log(Level.WARNING, "Could not capture clan tag. Retrying next pass.", failure)
             }
             reported = failure != null
         }

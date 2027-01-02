@@ -1,7 +1,6 @@
 package ru.ruscrafting.justteams
 
 import io.mockk.every
-import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import net.kyori.adventure.text.Component
@@ -134,12 +133,10 @@ open class NameplateLifecyclePlugin : ArcJustTeamsPlugin() {
             override fun flush() = Unit
             override fun close() = Unit
         })
-        val teams = mockk<JustTeamsGateway>()
-        every { teams.nameplateTeam(any()) } answers {
+        plates = lifecycle.own(TeamNameplateRuntime(this, {
             captureFailure?.let { throw it }
             null
-        }
-        plates = lifecycle.own(TeamNameplateRuntime(this, teams, texts, scheduler, nativeWork,
+        }, texts, scheduler, nativeWork,
             { _, _ -> TeamPvpState.UNKNOWN }, { TeamNameplateIdentity(Component.empty(), Component.text(it.name)) },
             teamNameplateOptions(), RecordingPaperNameplateDisplayFactory()) {
             packetCleanups++

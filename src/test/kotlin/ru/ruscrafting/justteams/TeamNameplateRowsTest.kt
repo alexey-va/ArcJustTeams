@@ -12,6 +12,27 @@ import kotlin.test.assertSame
 
 class TeamNameplateRowsTest {
     @Test
+    fun widestBadgeFitsWithoutRecolouringTheNickname() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("WidePlate")
+            plugin.saveDefaultConfig()
+            val target = paper.addPlayer("W".repeat(16))
+            val white = Component.text(target.name, TextColor.color(0xffffff))
+            val rows = TeamNameplateRows(Texts(plugin)) { TeamNameplateIdentity(Component.empty(), white) }
+            val registry = PlayerNameplateRegistry(1, 3, 256)
+            for (style in TabBackground.entries) {
+                val badge = checkNotNull(measureTabRow("", target.name, "W".repeat(8), "#c6a0ff", style).publish(210)).badge
+                val identity = rows.common(target, badge).single { it.key == TeamNameplateRows.IDENTITY }
+                assertEquals(plain(badge) + " " + target.name, plain(identity.content))
+                assertEquals(white, identity.content.children().last())
+                registry.upsert(target.uniqueId, identity)
+                assertEquals(plain(identity.content), plain(checkNotNull(registry.snapshot(target.uniqueId)).content))
+            }
+            assertEquals(white, rows.common(target, null).single { it.key == TeamNameplateRows.IDENTITY }.content)
+        }
+    }
+
+    @Test
     fun `a shared variant follows client language, fallback, PvP state and the current snapshot`() {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ArcJustTeamsVariants")
@@ -51,8 +72,7 @@ class TeamNameplateRowsTest {
             val rows = TeamNameplateRows(Texts(plugin)) {
                 TeamNameplateIdentity(rank, Component.text(it.name, TextColor.color(0xffffff)))
             }
-            val team = TeamNameplateTeam(1, "<red>TAG", false, emptySet())
-            val commonRows = rows.common(target, team)
+            val commonRows = rows.common(target, Component.text("<red>TAG"))
             val registry = PlayerNameplateRegistry(1, 3, 160)
             commonRows.reversed().forEach { registry.upsert(target.uniqueId, it) }
             val common = checkNotNull(registry.snapshot(target.uniqueId)).content
@@ -60,9 +80,9 @@ class TeamNameplateRowsTest {
             assertEquals(listOf(TeamNameplateRows.RANK, TeamNameplateRows.IDENTITY, TeamNameplateRows.HEALTH),
                 checkNotNull(registry.snapshot(target.uniqueId)).layers.map { it.key })
             assertEquals(rank, commonRows.single { it.key == TeamNameplateRows.RANK }.content)
-            assertEquals("[<red>TAG] Target", plain(commonRows.single { it.key == TeamNameplateRows.IDENTITY }.content),
+            assertEquals("<red>TAG Target", plain(commonRows.single { it.key == TeamNameplateRows.IDENTITY }.content),
                 "A team tag must remain literal text before the real nickname on the same row")
-            assertEquals("\uE5A7\n[<red>TAG] Target\n19/20 ❤", plain(common))
+            assertEquals("\uE5A7\n<red>TAG Target\n19/20 ❤", plain(common))
             val pvpIcons = mapOf(
                 TeamPvpState.ALLOWED to "⚔",
                 TeamPvpState.WORLD to "⛨",
@@ -76,7 +96,7 @@ class TeamNameplateRowsTest {
                 plugin.config.set("locale.default", locale)
                 for ((state, icon) in pvpIcons) {
                     val content = rows.forViewer(viewer, common, state)
-                    assertEquals("\uE5A7\n[<red>TAG] Target\n19/20 ❤ · $icon", plain(content),
+                    assertEquals("\uE5A7\n<red>TAG Target\n19/20 ❤ · $icon", plain(content),
                         "$locale/$state must append one icon without PvP prose or an extra row")
                     val color = when (state) {
                         TeamPvpState.ALLOWED -> 0xff6b61
@@ -103,9 +123,9 @@ class TeamNameplateRowsTest {
             target.absorptionAmount = 3.5
             val rows = TeamNameplateRows(Texts(plugin)) {
                 TeamNameplateIdentity(Component.text("RANK\n"), Component.text(it.name))
-            }.common(target, TeamNameplateTeam(1, "A\nB", false, emptySet()))
+            }.common(target, Component.text("A\nB"))
             assertEquals("RANK ", plain(rows.first().content))
-            assertEquals("[AB] Target", plain(rows.single { it.key == TeamNameplateRows.IDENTITY }.content))
+            assertEquals("A B Target", plain(rows.single { it.key == TeamNameplateRows.IDENTITY }.content))
             assertEquals("20/20 ❤ +4", plain(rows.last().content))
         }
     }

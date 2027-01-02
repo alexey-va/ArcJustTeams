@@ -651,7 +651,7 @@ internal class TeamDialogs(
             toggle("public", player, "settings.public-toggle", team.public) { teams.togglePublic(player); openSettings(player, "settings.saved") },
             toggle("pvp", player, "settings.pvp-toggle", team.pvp) { teams.togglePvp(player); openSettings(player, "settings.saved") },
             toggle("glow", player, "settings.glow-toggle", team.glow) { teams.toggleGlow(player); openSettings(player, "settings.saved") },
-            if (teams.canSetTabBackground(player, team.id)) button("background", player, "background.open") {
+            if (teams.canSetTabBackground(player, team.id)) button("background", player, "background.edit") {
                 editBackground(player, team.id, team.tag)
             } else null,
         )
@@ -666,7 +666,7 @@ internal class TeamDialogs(
     private fun editBackground(player: Player, teamId: Int, tag: String, choice: TabBackground? = null) {
         if (!teams.canSetTabBackground(player, teamId)) return openSettings(player, "settings.forbidden")
         val screen = PaperDialogScreen(
-            id = "arcjustteams.settings.background", title = texts.get(player, "background.title"),
+            id = "arcjustteams.settings.background", title = texts.get(player, "background.picker"),
             body = emptyList(), buttons = emptyList(), columns = 2,
         )
         show(player, screen, pending = true)
@@ -684,7 +684,7 @@ internal class TeamDialogs(
                 val message = when {
                     failure != null || saved == null -> "background.failed"
                     choice != null -> "background.saved"
-                    else -> "background.hint"
+                    else -> "background.surfaces"
                 }
                 val buttons = TabBackground.entries.map { style ->
                     val caption = texts.get(player, "background.${style.key}")

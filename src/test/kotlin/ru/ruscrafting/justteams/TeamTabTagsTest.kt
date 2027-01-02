@@ -54,25 +54,29 @@ class TeamTabTagsTest {
                         refresh()
                         val boldEdge = measureTabRow(prefix, "&l${second.name}", "§aMIR", tabClanColor(2)).edge
                         val bold = measureTabRow(prefix, "&lGrocerMC", "TST", tabClanColor(1)).suffix(boldEdge)
-                        assertEquals(bold, CompletableFuture.supplyAsync { tags.suffix(playerId) }.join())
-                        assertEquals("", tags.suffix(nobody.uniqueId))
+                        val snapshot = checkNotNull(CompletableFuture.supplyAsync { tags.view(playerId) }.join())
+                        assertEquals(bold, snapshot.suffix)
+                        assertTrue("TST" in snapshot.chat && '\uE2F2' in snapshot.chat)
+                        assertEquals(null, tags.view(nobody.uniqueId))
                         broken = true
                         afk = true
                         refresh()
-                        assertEquals("", tags.suffix(playerId))
-                        assertEquals(measureTabRow(prefix, second.name, "§aMIR", tabClanColor(2)).suffix(160), tags.suffix(second.uniqueId))
+                        assertEquals(null, tags.view(playerId))
+                        assertEquals(measureTabRow(prefix, second.name, "§aMIR", tabClanColor(2)).suffix(160), tags.view(second.uniqueId)?.suffix)
                         broken = false
                         refresh()
                         val short = measureTabRow(prefix, first.name, "TST", tabClanColor(1))
-                        assertEquals(short.suffix(160), tags.suffix(playerId))
+                        assertEquals(short.suffix(160), tags.view(playerId)?.suffix)
                         tags.onQuit(mockk<PlayerQuitEvent> { every { player } returns second })
-                        assertEquals("", tags.suffix(second.uniqueId))
+                        assertEquals(null, tags.view(second.uniqueId))
                         second.disconnect()
                         refresh()
-                        assertEquals(short.suffix(131), tags.suffix(playerId))
+                        assertEquals(short.suffix(131), tags.view(playerId)?.suffix)
+                        assertEquals(snapshot.chat, tags.view(playerId)?.chat)
+                        assertEquals(snapshot.badge, tags.view(playerId)?.badge)
                         joined = false
                         refresh()
-                        assertEquals("", tags.suffix(playerId))
+                        assertEquals(null, tags.view(playerId))
                     }
                 }
             } finally {

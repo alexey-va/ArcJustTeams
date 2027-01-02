@@ -79,15 +79,15 @@ open class ArcJustTeamsPlugin : JavaPlugin(), Listener {
         val pvpCheck = arcPvpNameplateCheck(this)
         val options = teamNameplateOptions()
         val packets = PaperPacketDisplays(this, "clan-nameplates", nativeWork)
-        nameplates = lifecycle.own(TeamNameplateRuntime(this, teams, texts, BukkitTaskScheduler(this), nativeWork,
-            pvpCheck, ::teamNameplateIdentity, options,
-            PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options), packets::closeAsync))
         val tags = TeamTabTags(this, nativeWork, sharedTabEdge(this, worker, lifecycle), teams::tabClan)
         server.pluginManager.registerEvents(tags, this)
         checkNotNull(tasks.runTimer(0L, 20L, tags::refresh))
+        nameplates = lifecycle.own(TeamNameplateRuntime(this, { tags.view(it)?.badge }, texts, BukkitTaskScheduler(this), nativeWork,
+            pvpCheck, ::teamNameplateIdentity, options,
+            PacketPaperNameplateDisplayFactory.attachedIdentity(packets, options), packets::closeAsync))
         lifecycle.own(TeamNameplateExpansion(this,
             ready = { playerId -> ready && nameplates?.ownsIdentity(playerId) == true },
-            tabSuffix = { playerId -> if (ready) tags.suffix(playerId) else "" },
+            tag = { playerId -> if (ready) tags.view(playerId) else null },
         )).also {
             check(it.register()) { "PlaceholderAPI rejected ArcJustTeams nameplate expansion registration" }
         }

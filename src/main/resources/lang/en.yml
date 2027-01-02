@@ -232,9 +232,9 @@ settings:
   invalid-tag: '<#ff6b61>The tag is taken or does not follow the rules.</#ff6b61>'
   invalid-description: '<#ff6b61>The description is too long.</#ff6b61>'
 background:
-  open: '<#c4a7e7>TAB tag style ›</#c4a7e7>'
-  title: '<#86dcf1>TAB tag style</#86dcf1>'
-  hint: '<#e8dfd2>Choose a background for your clan.</#e8dfd2>'
+  edit: '<#c4a7e7>Tag background ›</#c4a7e7>'
+  picker: '<#86dcf1>Tag background</#86dcf1>'
+  surfaces: '<#e8dfd2>One background for TAB, chat and nameplates.</#e8dfd2>'
   saved: '<#9bd48d>Background saved for your clan.</#9bd48d>'
   failed: '<#ff6b61>Could not verify the background. Try again.</#ff6b61>'
   graphite: '<white>Graphite</white>'
@@ -338,7 +338,6 @@ buffs:
     mining_xp: '<#9bd48d>The mining XP bonus configured for the clan.</#9bd48d>'
     fire_resistance: '<#ffb277>Protects against fire and lava.</#ffb277>'
 nameplate:
-  clan: '<#f4d87a>[<tag>]</#f4d87a>'
   health: '<#ff8f9b><health>/<max_health> ❤</#ff8f9b>'
   health-absorption: '<#ff8f9b><health>/<max_health> ❤</#ff8f9b> <#f4d87a>+<absorption></#f4d87a>'
   pvp-allowed: '<#ff6b61>⚔</#ff6b61>'

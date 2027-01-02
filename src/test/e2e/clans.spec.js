@@ -47,7 +47,7 @@ const open = (player, wanted) => dialog(player, () => player.chat('/clans'), wan
 const follow = (player, screen, action, wanted, fields) =>
   dialog(player, () => click(player, screen, action, fields), wanted);
 
-async function checkNameplate(viewer, target, tagged) {
+async function checkNameplate(viewer, target, tagged, expectedFrame = tagged ? '\uE2F2' : null) {
   const deadline = Date.now() + 8000;
   let plates;
   do {
@@ -55,7 +55,9 @@ async function checkNameplate(viewer, target, tagged) {
       .filter(entity => entity.name === 'text_display')
       .map(entity => JSON.stringify(entity.metadata));
     const theirs = plates.filter(text => text.includes(target.username));
-    if (theirs.length === 1 && theirs[0].includes('RIV') === tagged) {
+    if (theirs.length === 1 && theirs[0].includes('RIV') === tagged &&
+        (expectedFrame ? theirs[0].includes(expectedFrame) : !/[\uE2F2\uE5D0-\uE5E1]/u.test(theirs[0]))) {
+      assert.ok(!theirs[0].includes('[RIV]'), 'Nameplate still contains a bracketed tag');
       assert.ok(!plates.some(text => text.includes(viewer.username)), 'A private identity appeared over its own viewer');
       return;
     }
@@ -136,12 +138,15 @@ test('A private clan keeps membership and permissions without repeating an invit
     const saved = await follow(owner, styles, 'bg_crown', 'bg_crown');
     assert.match(JSON.stringify(button(saved, 'bg_crown').label), /✔/);
     assert.match(JSON.stringify(saved.body), /Фон сохранён/);
+    await checkNameplate(owner, member, true, '\uE5D0');
+    await checkNameplate(member, owner, true, '\uE5D0');
     const reopened = await follow(owner, await open(owner, 'members'), 'settings', 'background');
     const fresh = await follow(owner, reopened, 'background', 'bg_crown');
     assert.match(JSON.stringify(button(fresh, 'bg_crown').label), /✔/);
     const removed = await follow(owner, fresh, 'bg_none', 'bg_none');
     assert.match(JSON.stringify(button(removed, 'bg_none').label), /✔/);
     assert.doesNotMatch(JSON.stringify(button(removed, 'bg_crown').label), /✔/);
+    await checkNameplate(owner, member, true, null);
     const readOnly = await follow(member, await open(member, 'members'), 'settings', 'back');
     assert.ok(!button(readOnly, 'background'), 'Member could change clan TAB backgrounds');
   } finally { member.bot.quit(); }

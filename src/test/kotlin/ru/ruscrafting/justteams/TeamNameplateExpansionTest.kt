@@ -39,7 +39,8 @@ class TeamNameplateExpansionTest {
         val target = mockk<OfflinePlayer> { every { uniqueId } returns targetId }
         val offline = mockk<OfflinePlayer> { every { uniqueId } returns UUID.randomUUID() }
         val eligible = mutableSetOf<UUID>()
-        val expansion = TeamNameplateExpansion(plugin, eligible::contains) { id -> if (id == targetId) "&aMIR&r" else "" }
+        val view = checkNotNull(measureTabRow("", "Target", "§aMIR", "#ff00ff", TabBackground.NONE).publish(120))
+        val expansion = TeamNameplateExpansion(plugin, eligible::contains) { id -> view.takeIf { id == targetId } }
         val manager = mockk<LocalExpansionManager>()
         val papi = mockk<PlaceholderAPIPlugin> { every { localExpansionManager } returns manager }
         mockkStatic(PlaceholderAPIPlugin::class)
@@ -58,7 +59,11 @@ class TeamNameplateExpansionTest {
             assertEquals("false", expansion.onRequest(null, "nameplate_ready"))
             assertEquals("", expansion.onRequest(null, "tab_suffix"))
             assertEquals("", expansion.onRequest(offline, "tab_suffix"))
-            assertEquals("&aMIR&r", expansion.onRequest(target, "tab_suffix"))
+            assertEquals(view.suffix, expansion.onRequest(target, "tab_suffix"))
+            assertEquals("§r§aMIR§r ", expansion.onRequest(target, "chat_tag"))
+            assertEquals("", expansion.onRequest(null, "chat_tag"))
+            assertEquals("", expansion.onRequest(offline, "chat_tag"))
+            assertTrue("%arcjustteams_chat_tag%" in expansion.placeholders)
             assertTrue("%arcjustteams_tab_suffix%" in expansion.placeholders)
             assertEquals("false", expansion.onRequest(target, "nameplate_ready"))
             eligible += targetId
@@ -70,6 +75,7 @@ class TeamNameplateExpansionTest {
             eligible += targetId
             expansion.close()
             expansion.close()
+            assertEquals("", expansion.onRequest(target, "chat_tag"))
             assertEquals("", expansion.onRequest(target, "tab_suffix"))
             assertEquals("false", expansion.onRequest(target, "nameplate_ready"))
             verify(exactly = 1) { manager.unregister(expansion) }
@@ -82,8 +88,8 @@ class TeamNameplateExpansionTest {
     @Test
     fun `closing a retired expansion never unregisters its replacement`() {
         val plugin = mockk<Plugin> { every { pluginMeta.version } returns "test" }
-        val old = TeamNameplateExpansion(plugin, { true }, { "" })
-        val replacement = TeamNameplateExpansion(plugin, { true }, { "" })
+        val old = TeamNameplateExpansion(plugin, { true }, { null })
+        val replacement = TeamNameplateExpansion(plugin, { true }, { null })
         val manager = mockk<LocalExpansionManager>()
         val papi = mockk<PlaceholderAPIPlugin> { every { localExpansionManager } returns manager }
         mockkStatic(PlaceholderAPIPlugin::class)

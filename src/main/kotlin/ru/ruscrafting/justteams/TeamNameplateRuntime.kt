@@ -31,7 +31,7 @@ import java.util.logging.Level
 /** Owns ordinary player plates; event claims suppress the complete ordinary plate for that target. */
 internal class TeamNameplateRuntime(
     private val plugin: Plugin,
-    private val teams: JustTeamsGateway,
+    private val badge: (UUID) -> Component?,
     texts: Texts,
     scheduler: TaskScheduler,
     private val nativeWork: BudgetedTaskQueue,
@@ -42,7 +42,8 @@ internal class TeamNameplateRuntime(
     private val closeDisplays: () -> CompletableFuture<Void>,
 ) : AutoCloseable, Listener {
     private val tasks = LifecycleTaskScope(scheduler)
-    private val registry = PlayerNameplateRegistry(MAX_TARGETS, 3, 160)
+    // The invisible pixel offsets on a wide graphite badge each use two UTF-16 code units.
+    private val registry = PlayerNameplateRegistry(MAX_TARGETS, 3, 256)
     private val rows = TeamNameplateRows(texts, identity)
     private val policy = TeamPvpPolicy(pvpCheck)
     private val displays = TeamNameplateDisplayReadiness(factory)
@@ -110,7 +111,7 @@ internal class TeamNameplateRuntime(
     }
 
     private fun captureRows(player: Player) {
-        val current = rows.common(player, teams.nameplateTeam(player.uniqueId))
+        val current = rows.common(player, badge(player.uniqueId))
         if (current.none { it.key == TeamNameplateRows.RANK }) registry.remove(player.uniqueId, TeamNameplateRows.RANK)
         current.forEach { row ->
             val result = registry.upsert(player.uniqueId, row)

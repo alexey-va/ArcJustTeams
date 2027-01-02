@@ -50,7 +50,7 @@ keeps that tag hidden while ArcOrigin shows the nickname on its public notice.
 Event claims and unavailable capture restore the native identity. Source-backed
 previews do not establish client appearance.
 
-The separate `%arcjustteams_tab_suffix%` placeholder returns the complete, bracket-free player-list
+The `%arcjustteams_tab_suffix%` placeholder returns the complete, bracket-free player-list
 suffix. It measures the rank badge, CMI nickname (including AFK styling) and clan tag against the
 RusCrafting pack. Tags align to the widest current row, with at least three spaces before the badge.
 Owners and co-owners choose one of eight styles under clan settings, including an unframed tag.
@@ -60,7 +60,10 @@ Spawn and Survival exchange just their local maximum and an ephemeral sender ID 
 via ARC pub/sub. After three seconds without an update, only local rows determine the width.
 Native `%justteams_colored_tag%` supplies explicit colors, gradients and visibility.
 Uncolored tags use a stable pseudorandom palette keyed by the native clan ID, including existing
-clans. Automatic color selection does not write to team records. Chat and overhead formats stay independent.
+clans. Automatic color selection does not write to team records. The same snapshot provides
+the compact badge before the real name in the overhead display and after the name in CMI chat.
+`%arcjustteams_chat_tag%` includes a colour reset and one trailing space only when a tag is visible.
+Only TAB adds alignment padding. Placeholder reads never call a native provider or storage.
 
 The complete display follows the native nickname's world anchor with one-tick
 position interpolation. Rank, optional clan, nickname and compact health row

@@ -12,6 +12,30 @@ import net.kyori.adventure.text.TextComponent
 
 class TeamTabSuffixTest {
     @Test
+    fun chatAndNameplateKeepTheSameBadgeWithoutTabAlignmentOrColourBleed() {
+        val section = LegacyComponentSerializer.legacySection()
+        val plain = PlainTextComponentSerializer.plainText()
+        for (style in TabBackground.entries) for (tag in listOf("TST", "§aT§bS§cT", "&#ff5533TST")) {
+            val row = measureTabRow("&f\uE5AB", "GrocerMC", tag, "#c6a0ff", style)
+            val view = checkNotNull(row.publish(200))
+            val label = checkNotNull(tabBadgeLabel(tag, "#c6a0ff", style))
+            assertEquals(tabLegacy.deserialize(label.legacy), view.badge)
+            assertTrue(view.suffix.endsWith(label.legacy + "&r"))
+            assertTrue(view.chat.startsWith("§r") && view.chat.endsWith("§r "))
+            val chat = section.deserialize(view.chat.removeSuffix("§r "))
+            assertEquals(plain.serialize(view.badge), plain.serialize(chat))
+            assertEquals(colors(label.legacy, "TST"), colors(tabLegacy.serialize(chat), "TST"))
+            assertEquals("GrocerMC " + plain.serialize(view.badge) + " Привет",
+                plain.serialize(section.deserialize("GrocerMC " + view.chat + "Привет")))
+            assertTrue('[' !in view.chat && ']' !in view.chat)
+            assertEquals(view.chat, row.publish(row.edge)?.chat)
+        }
+        for (tag in listOf("", " ", "%justteams_colored_tag%", "A\nB", "{name}", "A\u2028B")) {
+            assertEquals(null, measureTabRow("", "CrixLab", tag, "#c6a0ff").publish(200))
+        }
+    }
+
+    @Test
     fun `a lone player has three spaces before the badge`() {
         assertEquals(12, gap("&f\uE5AB&r", "GrocerMC", "TST"))
     }

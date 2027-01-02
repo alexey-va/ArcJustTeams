@@ -59,13 +59,16 @@ class TeamNameplateIntegrationTest {
             val target = paper.addPlayer("Atyamova")
             val clanmate = paper.addPlayer("Clanmate")
             val stranger = paper.addPlayer("Stranger")
-            val team = TeamNameplateTeam(10, "tufix", false, emptySet())
+            val badge = checkNotNull(measureTabRow("", target.name, "tufix", tabClanColor(10), TabBackground.AURORA)
+                .publish(200)).badge
+            val identity = plain(badge) + " Atyamova"
+            assertTrue(identity.startsWith('\uE5D3') && '\uE5D5' in identity)
             val protections = mutableMapOf(clanmate.uniqueId to TeamPvpState.CLAN, stranger.uniqueId to TeamPvpState.ALLOWED)
             val rows = TeamNameplateRows(Texts(plugin)) {
                 TeamNameplateIdentity(Component.text("\uE29C", NamedTextColor.WHITE), Component.text(it.name, NamedTextColor.WHITE))
             }
             val registry = PlayerNameplateRegistry(512, 3, 160)
-            rows.common(target, team).forEach { registry.upsert(target.uniqueId, it) }
+            rows.common(target, badge).forEach { registry.upsert(target.uniqueId, it) }
             val displays = RecordingPaperNameplateDisplayFactory()
             val readiness = TeamNameplateDisplayReadiness(displays)
             fun capture() = readiness.captured(target.uniqueId, nameplateOwner(plugin, target.uniqueId))
@@ -88,8 +91,8 @@ class TeamNameplateIntegrationTest {
                 assertFalse(protectedPlate === allowedPlate)
                 assertEquals(setOf(clanmate.uniqueId), protectedPlate.shownTo)
                 assertEquals(setOf(stranger.uniqueId), allowedPlate.shownTo)
-                assertEquals("\uE29C\n[tufix] Atyamova\n20/20 ❤ · ⛨", plain(protectedPlate.contents.last()))
-                assertEquals("\uE29C\n[tufix] Atyamova\n20/20 ❤ · ⚔", plain(allowedPlate.contents.last()))
+                assertEquals("\uE29C\n$identity\n20/20 ❤ · ⛨", plain(protectedPlate.contents.last()))
+                assertEquals("\uE29C\n$identity\n20/20 ❤ · ⚔", plain(allowedPlate.contents.last()))
                 assertEquals(2, renderer.activeDisplayCount,
                     "Two content variants exist, but each viewer sees exactly one complete display")
                 exportPreview(mapOf("plate-protected" to protectedPlate.contents.last(),

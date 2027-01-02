@@ -1,5 +1,6 @@
 package ru.ruscrafting.justteams
 
+import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
@@ -17,6 +18,8 @@ private val palette = listOf(
 internal fun tabClanColor(id: Int): String = palette[Random(id * 0x9E3779B9L).nextInt(palette.size)]
 
 internal val tabLegacy = LegacyComponentSerializer.builder().character('&').hexColors().build()
+private val chatLegacy = LegacyComponentSerializer.builder().character('§').hexColors()
+    .useUnusualXRepeatedCharacterHexFormat().build()
 private val plainText = PlainTextComponentSerializer.plainText()
 private val decorations = Regex("(?i)&[k-o]")
 
@@ -28,7 +31,17 @@ private const val MIN_GAP = 3 * SPACE_WIDTH
 // Reject outliers when choosing a shared edge. Never reserve this width in advance.
 internal const val MAX_TAB_EDGE = BADGE_WIDTH + SPACE_WIDTH + 16 * 7 + MIN_GAP + MAX_BADGE_INSET + 6 * 6
 
+/** One immutable snapshot for TAB, the inline nameplate and CMI's asynchronous chat formatter. */
+internal class ClanTagView(val suffix: String, val badge: Component, val chat: String)
+
 internal class TeamTabRow(val edge: Int, private val tag: String) {
+    fun publish(commonEdge: Int): ClanTagView? {
+        if (tag.isEmpty()) return null
+        val badge = tabLegacy.deserialize(tag)
+        // CMI supplies the gap before the tag and restores the channel's message colour after it.
+        return ClanTagView(suffix(commonEdge), badge, "§r" + chatLegacy.serialize(badge) + "§r ")
+    }
+
     fun suffix(commonEdge: Int): String {
         if (tag.isEmpty()) return ""
         val extra = if (edge == 0) 0 else (commonEdge - edge).coerceAtLeast(0)
@@ -63,7 +76,7 @@ internal fun tabBadgeLabel(tag: String, color: String, style: TabBackground): Ta
     val clan = tabLegacy.deserialize(tag.replace('§', '&').replace(decorations, ""))
         .colorIfAbsent(TextColor.fromHexString(color))
     val text = plainText.serialize(clan)
-    if (text.isBlank() || text.any { it.isISOControl() || it in "<>%" }) return null
+    if (text.isBlank() || text.length > 64 || text.any { it.isISOControl() || it in "<>%{}\u2028\u2029" }) return null
     val width = DialogTextLayout.naturalWidth(clan)
     val plate = width?.let(style::plate)
     if (plate == null) return TabBadgeLabel(tabLegacy.serialize(clan), width, 0)

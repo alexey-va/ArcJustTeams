@@ -52,7 +52,6 @@ internal data class TeamBrowseSnapshot(
 )
 internal val TEAM_RANKING: Comparator<TeamBrowseSnapshot> = compareByDescending<TeamBrowseSnapshot> { it.points }
     .thenByDescending { it.tier }.thenByDescending { it.members }.thenBy { it.name.lowercase() }.thenBy { it.id }
-internal data class TeamNameplateTeam(val id: Int, val tag: String, val pvp: Boolean, val allies: Set<Int>)
 internal data class TeamUpgradeSnapshot(
     val enabled: Boolean,
     val currentTier: Int,
@@ -165,14 +164,6 @@ internal class JustTeamsGateway(
     }
 
     private fun readTabBackground(team: Any): TabBackground = TabBackground.fromKey(custom(team, TAB_BACKGROUND))
-
-    /** Small immutable combat/identity view; never loads storage or enumerates members. */
-    fun nameplateTeam(playerId: UUID): TeamNameplateTeam? {
-        check(Bukkit.isPrimaryThread()) { "Nameplate identity must be captured on the gameplay thread" }
-        val team = teamFor(playerId) ?: return null
-        return TeamNameplateTeam(teamId(team), team.call("getPlainTag") as String,
-            team.call("isPvpEnabled") == true, intList(team.call("getAllies")).toSet())
-    }
 
     fun clanMembership(playerId: UUID): ru.ruscrafting.ranks.api.ClanMembership? {
         check(Bukkit.isPrimaryThread()) { "Clan membership must be captured on the gameplay thread" }

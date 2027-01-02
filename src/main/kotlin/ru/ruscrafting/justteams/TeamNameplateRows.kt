@@ -12,13 +12,12 @@ import kotlin.math.ceil
 
 /** One multiline plate contains rank, clan plus real nickname, and observer-specific health/PvP. */
 internal class TeamNameplateRows(private val texts: Texts, private val identity: (Player) -> TeamNameplateIdentity) {
-    fun common(target: Player, team: TeamNameplateTeam?): List<NameplateLayer> = buildList {
+    fun common(target: Player, badge: Component?): List<NameplateLayer> = buildList {
         val playerIdentity = identity(target)
         val rank = singleLine(playerIdentity.rank)
         if (plainText.serialize(rank).isNotBlank()) add(NameplateLayer(RANK, 400, rank))
-        val tag = team?.tag?.filterNot(Char::isISOControl)?.trim()?.take(64).orEmpty()
-        val name = if (tag.isEmpty()) playerIdentity.name else Component.empty()
-            .append(texts.get(target, "nameplate.clan", mapOf("tag" to tag)))
+        val name = if (badge == null) playerIdentity.name else Component.empty()
+            .append(badge)
             .append(Component.space())
             .append(playerIdentity.name)
         add(NameplateLayer(IDENTITY, 200, singleLine(name)))

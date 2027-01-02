@@ -232,9 +232,9 @@ settings:
   invalid-tag: '<#ff6b61>Тег занят или не соответствует правилам.</#ff6b61>'
   invalid-description: '<#ff6b61>Описание слишком длинное.</#ff6b61>'
 background:
-  open: '<#c4a7e7>Фон тега в TAB ›</#c4a7e7>'
-  title: '<#86dcf1>Фон тега в TAB</#86dcf1>'
-  hint: '<#e8dfd2>Выбери фон для всего клана.</#e8dfd2>'
+  edit: '<#c4a7e7>Фон тега ›</#c4a7e7>'
+  picker: '<#86dcf1>Фон тега</#86dcf1>'
+  surfaces: '<#e8dfd2>Один фон для TAB, чата и тега над головой.</#e8dfd2>'
   saved: '<#9bd48d>Фон сохранён для всего клана.</#9bd48d>'
   failed: '<#ff6b61>Не удалось проверить фон. Попробуй ещё раз.</#ff6b61>'
   graphite: '<white>Графит</white>'
@@ -338,7 +338,6 @@ buffs:
     mining_xp: '<#9bd48d>Бонус к опыту добычи, настроенный для клана.</#9bd48d>'
     fire_resistance: '<#ffb277>Защищает от огня и лавы.</#ffb277>'
 nameplate:
-  clan: '<#f4d87a>[<tag>]</#f4d87a>'
   health: '<#ff8f9b><health>/<max_health> ❤</#ff8f9b>'
   health-absorption: '<#ff8f9b><health>/<max_health> ❤</#ff8f9b> <#f4d87a>+<absorption></#f4d87a>'
   pvp-allowed: '<#ff6b61>⚔</#ff6b61>'
