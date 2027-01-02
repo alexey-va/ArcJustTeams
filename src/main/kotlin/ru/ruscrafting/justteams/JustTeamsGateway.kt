@@ -82,6 +82,7 @@ internal class JustTeamsGateway(
     private val upgradeManager: Any = justTeams.call("getTeamUpgradeManager")!!
     private val buffManager: Any? = justTeams.call("getTeamBuffManager")
     private val logger = Bukkit.getLogger()
+    private val tabBackgrounds = TeamTabBackgrounds(worker, logger)
     private val landRevisions = mutableMapOf<Int, Long>()
     private val inviteCleanupFailed = AtomicBoolean()
     private val inviteStorage = try {
@@ -131,8 +132,39 @@ internal class JustTeamsGateway(
         val team = teamFor(player.uniqueId) ?: return null
         val tag = PlaceholderAPI.setPlaceholders(player, COLORED_TAG)
         if (tag.isBlank() || tag == COLORED_TAG) return null
-        return TabClan(teamId(team), tag)
+        val id = teamId(team)
+        return TabClan(id, tag, tabBackgrounds.capture(id) { readTabBackground(team) })
     }
+
+    fun tabBackground(teamId: Int): TabBackground = tabBackgrounds.cached(teamId)
+
+    fun canSetTabBackground(player: Player, expectedTeamId: Int): Boolean =
+        editableTabTeam(player, expectedTeamId) != null
+
+    /** Opening the picker refreshes the shared setting even if the last TAB pass was recent. */
+    fun loadTabBackground(player: Player, expectedTeamId: Int): CompletableFuture<TabBackground?> {
+        val team = editableTabTeam(player, expectedTeamId) ?: return CompletableFuture.completedFuture(null)
+        return tabBackgrounds.reload(expectedTeamId) { readTabBackground(team) }
+    }
+
+    fun setTabBackground(player: Player, expectedTeamId: Int, background: TabBackground): CompletableFuture<Boolean> {
+        val team = editableTabTeam(player, expectedTeamId) ?: return CompletableFuture.completedFuture(false)
+        return tabBackgrounds.save(expectedTeamId) {
+            // Both native methods are synchronous SQL calls. Compare the raw key, including GRAPHITE.
+            if (team.call("setCustomData", TAB_BACKGROUND, background.key) == true &&
+                custom(team, TAB_BACKGROUND) == background.key) background else null
+        }
+    }
+
+    private fun editableTabTeam(player: Player, expectedTeamId: Int): Any? {
+        check(Bukkit.isPrimaryThread()) { "TAB settings require the gameplay thread" }
+        if (!player.isOnline || !player.hasPermission("arcjustteams.use")) return null
+        val team = teamFor(player.uniqueId) ?: return null
+        return team.takeIf { teamId(it) == expectedTeamId && it.call("hasElevatedPermissions", player.uniqueId) == true &&
+            justTeams.call("getConfigManager")?.call("isTeamTagEnabled") == true }
+    }
+
+    private fun readTabBackground(team: Any): TabBackground = TabBackground.fromKey(custom(team, TAB_BACKGROUND))
 
     /** Small immutable combat/identity view; never loads storage or enumerates members. */
     fun nameplateTeam(playerId: UUID): TeamNameplateTeam? {
@@ -474,10 +506,13 @@ internal class JustTeamsGateway(
     private fun Any.call(name: String, vararg args: Any): Any? {
         val key = MethodKey(javaClass, name, args.map { it.javaClass })
         val method = methods.computeIfAbsent(key) {
-            javaClass.methods.firstOrNull { candidate ->
-                candidate.name == name && candidate.parameterCount == args.size &&
-                    candidate.parameterTypes.zip(args).all { (type, value) -> type.boxed().isInstance(value) }
-            } ?: error("Unsupported justTeams method: ${javaClass.name}#$name/${args.size}")
+            // justTeams also exposes setCustomData(String, T), which invokes its codec registry.
+            val candidates = javaClass.methods
+            candidates.firstOrNull { it.name == name && it.parameterTypes.asList() == key.arguments }
+                ?: candidates.firstOrNull { candidate ->
+                    candidate.name == name && candidate.parameterCount == args.size &&
+                        candidate.parameterTypes.zip(args).all { (type, value) -> type.boxed().isInstance(value) }
+                } ?: error("Unsupported justTeams method: ${javaClass.name}#$name/${args.size}")
         }
         return method.invoke(this, *args)
     }
@@ -501,5 +536,6 @@ internal class JustTeamsGateway(
         const val LAND_IDS = "arcjustteams.land_ids"
         const val LEGACY_LAND_ID = "arcjustteams.land_id"
         const val DUNGEON_RUNS = "arcjustteams.dungeons_completed"
+        const val TAB_BACKGROUND = "arcjustteams.tab_background"
     }
 }

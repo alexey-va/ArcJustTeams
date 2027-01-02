@@ -60,16 +60,16 @@ class TeamTabTagsTest {
                         afk = true
                         refresh()
                         assertEquals("", tags.suffix(playerId))
-                        assertEquals(measureTabRow(prefix, second.name, "§aMIR", tabClanColor(2)).suffix(150), tags.suffix(second.uniqueId))
+                        assertEquals(measureTabRow(prefix, second.name, "§aMIR", tabClanColor(2)).suffix(160), tags.suffix(second.uniqueId))
                         broken = false
                         refresh()
                         val short = measureTabRow(prefix, first.name, "TST", tabClanColor(1))
-                        assertEquals(short.suffix(150), tags.suffix(playerId))
+                        assertEquals(short.suffix(160), tags.suffix(playerId))
                         tags.onQuit(mockk<PlayerQuitEvent> { every { player } returns second })
                         assertEquals("", tags.suffix(second.uniqueId))
                         second.disconnect()
                         refresh()
-                        assertEquals(short.suffix(121), tags.suffix(playerId))
+                        assertEquals(short.suffix(131), tags.suffix(playerId))
                         joined = false
                         refresh()
                         assertEquals("", tags.suffix(playerId))

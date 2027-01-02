@@ -56,6 +56,7 @@ internal class TeamTabTags(
                     rows[player.uniqueId] = measureTabRow(
                         prefix, if (bot) player.name else tabNickname(player),
                         clan?.tag.orEmpty(), clan?.let { tabClanColor(it.id) }.orEmpty(),
+                            clan?.background ?: TabBackground.NONE,
                     )
                 } catch (failure: Exception) {
                     if (firstFailure == null) firstFailure = failure

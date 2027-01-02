@@ -12,8 +12,8 @@ import net.kyori.adventure.text.TextComponent
 
 class TeamTabSuffixTest {
     @Test
-    fun `a lone player needs only one space before the clan`() {
-        assertEquals(4, gap("&f\uE5AB&r", "GrocerMC", "TST"))
+    fun `a lone player has three spaces before the badge`() {
+        assertEquals(12, gap("&f\uE5AB&r", "GrocerMC", "TST"))
     }
 
     @Test
@@ -22,12 +22,12 @@ class TeamTabSuffixTest {
         val players = listOf("GrocerMC" to "TST", "Atyamova" to "MIR", "AnechkaVishnya" to "MIR", "CrixLab" to "")
         val rows = players.map { (name, tag) -> measureTabRow(prefix, name, tag, color) }
         val edge = rows.maxOf { it.edge }
-        assertEquals(150, edge)
-        assertEquals(listOf(33, 37, 4), players.take(3).map { (name, tag) -> gap(prefix, name, tag, edge) })
+        assertEquals(160, edge)
+        assertEquals(listOf(41, 45, 12), players.take(3).map { (name, tag) -> gap(prefix, name, tag, edge) })
         assertEquals("", rows.last().suffix(edge))
         val smaller = rows.filterIndexed { index, _ -> index != 2 }.maxOf { it.edge }
-        assertEquals(121, smaller)
-        assertEquals(listOf(4, 8), players.take(2).map { (name, tag) -> gap(prefix, name, tag, smaller) })
+        assertEquals(131, smaller)
+        assertEquals(listOf(12, 16), players.take(2).map { (name, tag) -> gap(prefix, name, tag, smaller) })
         assertEquals(143, measureTabRow(prefix, "W".repeat(16), "", color).edge)
     }
 
@@ -56,7 +56,7 @@ class TeamTabSuffixTest {
     private fun colors(suffix: String, expected: String): List<TextColor?> {
         val decoded = LegacyComponentSerializer.legacyAmpersand().deserialize(suffix)
         val visible = PlainTextComponentSerializer.plainText().serialize(decoded)
-            .codePoints().filter { it !in 0xF0F01..0xF0F0A }.toArray()
+            .codePoints().filter { it in 32..126 && it != '|'.code }.toArray()
         assertEquals(expected, String(visible, 0, visible.size))
         val colors = mutableListOf<TextColor?>()
         fun visit(node: Component, inherited: TextColor?) {
@@ -78,9 +78,9 @@ class TeamTabSuffixTest {
         val badges = ('\uE5A1'..'\uE5A9') + listOf('\uE5AB', '\uE5AC', '\uE5AF', '\uE29C')
         for (badge in badges) {
             val gap = gap("&f$badge&r", "§l" + "W".repeat(16), "ABCDEF")
-            assertEquals(203, measureTabRow("&f$badge&r", "§l" + "W".repeat(16), "ABCDEF", color).edge)
-            assertEquals(4, gap, "U+${badge.code.toString(16)}")
-            assertEquals(203, 47 + 4 + 16 * 7 + gap + 6 * 6)
+            assertEquals(213, measureTabRow("&f$badge&r", "§l" + "W".repeat(16), "ABCDEF", color).edge)
+            assertEquals(12, gap, "U+${badge.code.toString(16)}")
+            assertEquals(MAX_TAB_EDGE, measureTabRow("&f$badge&r", "§l" + "W".repeat(16), "ABCDEF", color, TabBackground.CROWN).edge)
         }
     }
 
@@ -88,17 +88,17 @@ class TeamTabSuffixTest {
     fun `narrow letters legacy hex and partial bold use rendered advances`() {
         val prefix = "§f\uE5AB§r"
         for (name in listOf("&lWW&rli", "§lWW§x§a§8§b§0§b§eli", "&#FFFFFF&lWW&#A8B0BEli")) {
-            assertEquals(47 + 4 + 2 * 7 + 3 + 2 + 4 + 4 + 2, measureTabRow(prefix, name, "Ii", color).edge)
+            assertEquals(47 + 4 + 2 * 7 + 3 + 2 + 14 + 4 + 2, measureTabRow(prefix, name, "Ii", color).edge)
         }
-        assertEquals(4 + 4 * 2 + 4 + 12, measureTabRow("", "iiii", "MW", color).edge)
-        assertEquals(2 * 6 + 4 + 4 * 6 + 4 + 5, measureTabRow("&bAB&r", "WWWW", "il", color).edge)
+        assertEquals(4 + 4 * 2 + 14 + 12, measureTabRow("", "iiii", "MW", color).edge)
+        assertEquals(2 * 6 + 4 + 4 * 6 + 14 + 5, measureTabRow("&bAB&r", "WWWW", "il", color).edge)
     }
 
     @Test
     fun `oversized or unmeasured names leave the complete tag with a readable gap`() {
         for (name in listOf("W".repeat(32), "A\u0378")) {
             assertEquals(0, measureTabRow("&f\uE5A1&r", name, "LEGACY", color).edge)
-            assertEquals(4, gap("&f\uE5A1&r", name, "LEGACY", 150))
+            assertEquals(12, gap("&f\uE5A1&r", name, "LEGACY", 160))
         }
     }
 
@@ -107,12 +107,43 @@ class TeamTabSuffixTest {
     private fun gap(prefix: String, nickname: String, tag: String, edge: Int? = null): Int {
         val row = measureTabRow(prefix, nickname, tag, color)
         val suffix = row.suffix(edge ?: row.edge)
-        val end = "&$color$tag&r"
+        val end = "&$color$tag&r${TabBackground.GRAPHITE.trailing}&r"
         assertTrue(suffix.startsWith("&r") && suffix.endsWith(end, ignoreCase = true), suffix)
-        val padding = suffix.removePrefix("&r").dropLast(end.length)
+        val padding = suffix.removePrefix("&r").substringBefore('&')
         return padding.codePoints().toArray().sumOf { point ->
             assertTrue(point in 0xF0F01..0xF0F0A)
             1 shl (point - 0xF0F01)
+        }
+    }
+
+    @Test
+    fun `real glyph advances leave the letters and ping aligned for all eight styles`() {
+        for (style in TabBackground.entries) for (tag in listOf("ii", "MiR", "TST", "ABCDEF")) {
+            val row = measureTabRow("&f\uE5AB&r", "GrocerMC", tag, color, style)
+            val suffix = row.suffix(180)
+            val ink = PlainTextComponentSerializer.plainText().serialize(tabLegacy.deserialize(suffix))
+            val before = ink.substringBefore(tag)
+            val x = before.codePoints().toArray().sumOf { point ->
+                when (point) {
+                    in 0xF0F01..0xF0F0A -> 1 shl (point - 0xF0F01)
+                    in 0xF0F11..0xF0F1A -> -(1 shl (point - 0xF0F11))
+                    0xE2F2 -> 3
+                    in 0xE5D0..0xE5E1 -> if ((point - 0xE5D0) % 3 == 1) 3 else 8
+                    0xE541, 0xE54C -> 10
+                    '|'.code -> 2
+                    else -> error("unexpected glyph $point")
+                }
+            }
+            assertEquals(180, 99 + x + tag.length * 6 - tag.count { it == 'i' } * 4, "$style $tag")
+            assertEquals(style.trailing, ink.substringAfter(tag))
+            val sides = before.filter { it.code in 0xE5D0..0xE5E1 }
+            if (style == TabBackground.GRAPHITE) assertTrue('\uE2F2' in before)
+            else if (style == TabBackground.NONE) assertTrue(sides.isEmpty() && '\uE2F2' !in before)
+            else {
+                assertEquals(sides.first() + 2, sides.last())
+                assertTrue(sides.drop(1).dropLast(1).all { it == sides.first() + 1 })
+            }
+            assertEquals("", measureTabRow("", "CrixLab", "", color, style).suffix(180))
         }
     }
 }

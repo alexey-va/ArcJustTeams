@@ -52,12 +52,15 @@ previews do not establish client appearance.
 
 The separate `%arcjustteams_tab_suffix%` placeholder returns the complete, bracket-free player-list
 suffix. It measures the rank badge, CMI nickname (including AFK styling) and clan tag against the
-RusCrafting pack. Tags align to the widest current row, with a minimum gap of one space.
+RusCrafting pack. Tags align to the widest current row, with at least three spaces before the badge.
+Owners and co-owners choose one of eight styles under clan settings, including an unframed tag.
+Graphite is the default. The style is saved through the native justTeams custom-data API.
+Active clans share a cached style per server, refreshed off the gameplay thread every ten seconds.
 Spawn and Survival exchange just their local maximum and an ephemeral sender ID once a second
 via ARC pub/sub. After three seconds without an update, only local rows determine the width.
 Native `%justteams_colored_tag%` supplies explicit colors, gradients and visibility.
 Uncolored tags use a stable pseudorandom palette keyed by the native clan ID, including existing
-clans. No team record is modified. The chat and overhead formats are independent of this suffix.
+clans. Automatic color selection does not write to team records. Chat and overhead formats stay independent.
 
 The complete display follows the native nickname's world anchor with one-tick
 position interpolation. Rank, optional clan, nickname and compact health row

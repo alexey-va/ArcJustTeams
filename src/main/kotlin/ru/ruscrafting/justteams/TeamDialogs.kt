@@ -645,12 +645,15 @@ internal class TeamDialogs(
             texts.get(player, "settings.pvp") to texts.get(player, stateKey(team.pvp)),
             texts.get(player, "settings.glow") to texts.get(player, stateKey(team.glow)),
         )
-        val buttons = if (!editable) emptyList() else listOf(
+        val buttons = if (!editable) emptyList() else listOfNotNull(
             button("tag", player, "settings.tag-edit") { openTag(player) },
             button("description", player, "settings.description-edit") { openDescription(player) },
             toggle("public", player, "settings.public-toggle", team.public) { teams.togglePublic(player); openSettings(player, "settings.saved") },
             toggle("pvp", player, "settings.pvp-toggle", team.pvp) { teams.togglePvp(player); openSettings(player, "settings.saved") },
             toggle("glow", player, "settings.glow-toggle", team.glow) { teams.toggleGlow(player); openSettings(player, "settings.saved") },
+            if (teams.canSetTabBackground(player, team.id)) button("background", player, "background.open") {
+                editBackground(player, team.id, team.tag)
+            } else null,
         )
         show(player, PaperDialogScreen(
             id = "arcjustteams.settings", title = texts.get(player, "settings.title"),
@@ -658,6 +661,42 @@ internal class TeamDialogs(
                 DialogTables.body(rows, headers = null, frame = DialogTables.Frame.RARE, width = 320, columns = DialogTables.Columns.AUTO)),
             buttons = buttons, columns = 2,
         ), reopen = { openSettings(player) })
+    }
+
+    private fun editBackground(player: Player, teamId: Int, tag: String, choice: TabBackground? = null) {
+        if (!teams.canSetTabBackground(player, teamId)) return openSettings(player, "settings.forbidden")
+        val screen = PaperDialogScreen(
+            id = "arcjustteams.settings.background", title = texts.get(player, "background.title"),
+            body = emptyList(), buttons = emptyList(), columns = 2,
+        )
+        show(player, screen, pending = true)
+        val generation = visitGeneration(player)
+        val token = generation.current()
+        val result = if (choice == null) teams.loadTabBackground(player, teamId)
+            else teams.setTabBackground(player, teamId, choice).thenApply { if (it) choice else null }
+        result.whenCompleteSync(tasks) { saved, failure ->
+            if (player.isOnline) generation.ifCurrent(token) {
+                if (!teams.canSetTabBackground(player, teamId)) return@ifCurrent openSettings(player, "settings.forbidden")
+                val current = teams.tabBackground(teamId)
+                // A failed placeholder expansion must not strand the player on the pending screen.
+                val live = try { teams.tabClan(player) } catch (_: Exception) { null }
+                val clan = live?.takeIf { it.id == teamId } ?: TabClan(teamId, tag)
+                val message = when {
+                    failure != null || saved == null -> "background.failed"
+                    choice != null -> "background.saved"
+                    else -> "background.hint"
+                }
+                val buttons = TabBackground.entries.map { style ->
+                    val caption = texts.get(player, "background.${style.key}")
+                    val label = layout(player).backgroundLabel(clan, style, caption, style == current)
+                    button("bg_${style.key}", player, "background.${style.key}") {
+                        editBackground(player, teamId, clan.tag, style)
+                    }.copy(label = label)
+                }
+                show(player, screen.copy(body = listOf(layout(player).notice(texts.get(player, message))), buttons = buttons),
+                    reopen = { editBackground(player, teamId, clan.tag) })
+            }
+        }
     }
 
     private fun openTag(player: Player, notice: String? = null, initial: String? = null) {

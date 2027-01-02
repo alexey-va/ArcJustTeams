@@ -46,17 +46,34 @@ internal class TeamDialogLayout private constructor(private val theme: DialogDec
     fun present(screen: PaperDialogScreen, footer: PaperDialogButton): PaperDialogScreen {
         // Keep names whole when a player or settlement supplied a long caption.
         val columns = if (screen.columns == 2 && screen.buttons.any {
-            (DialogTextLayout.naturalWidth(it.label) ?: 0) > COLUMN - 4 - DialogDecoration.BUTTON_TEXT_X
+            !it.id.value.startsWith("bg_") && (DialogTextLayout.naturalWidth(it.label) ?: 0) > COLUMN - 4 - DialogDecoration.BUTTON_TEXT_X
         }) 1 else screen.columns
         val width = if (columns == 2) COLUMN else GRID
         val grid = screen.buttons.mapTo(ArrayList(screen.buttons.size + 1)) { button ->
-            style(button.copy(width = width), icon(button.id.value))
+            if (button.id.value.startsWith("bg_")) button.copy(width = width)
+            else style(button.copy(width = width), icon(button.id.value))
         }
         if (columns == 2 && grid.size % 2 != 0) grid += village()
         return screen.copy(
             title = heading(screen.title), buttons = grid, columns = columns,
             exitButton = if (footer.id.value == "back") style(footer, 0xF9063, BACK) else style(footer, 0xF9060),
         )
+    }
+
+    fun backgroundLabel(clan: TabClan, style: TabBackground, caption: Component, selected: Boolean): Component {
+        val check = Component.text("✔", NamedTextColor.GREEN)
+        val plain = if (selected) check.append(Component.space()).append(caption) else caption
+        if (theme == null) return plain
+        val sample = tabBadgeLabel(clan.tag, tabClanColor(clan.id), style) ?: return plain
+        val width = (sample.textEdge ?: return plain) + sample.inset
+        val length = DialogTextLayout.naturalWidth(caption) ?: return plain
+        val right = COLUMN - 11 - width
+        if (right < 22 + length) return plain
+        return theme.buttonLabel(COLUMN) {
+            if (selected) at(4, check, DialogTextLayout.glyphWidth('✔'))
+            at(17, caption, length)
+            at(right, tabLegacy.deserialize(sample.legacy), width)
+        }
     }
 
     private fun heading(title: Component): Component {
@@ -82,7 +99,7 @@ internal class TeamDialogLayout private constructor(private val theme: DialogDec
         "browse", "search" -> 0xF9066
         "members", "member", "request", "demote" -> 0x10A000
         "allies", "ally", "candidate", "public", "join" -> 0x10A012
-        "quests", "requests", "incoming", "tag" -> 0x10A018
+        "quests", "requests", "incoming", "tag", "background" -> 0x10A018
         "dungeons" -> 0x10A015
         "upgrades", "upgrade", "promote" -> 0x10A001
         "buffs", "buff", "configure" -> 0xE508

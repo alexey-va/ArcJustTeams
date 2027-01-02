@@ -26,6 +26,71 @@ import kotlin.test.assertTrue
 
 class TeamDialogsPresentationTest {
     @Test
+    fun `background picker previews the clan and preserves settings access and navigation`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ClanBadges")
+            plugin.saveDefaultConfig()
+            val player = paper.addPlayer("GrocerMC")
+            val team = TeamSnapshot(Any(), 4, "Северный союз", "TST", "", player.uniqueId,
+                1, 0, 0.0, 1, 1, setOf(player.uniqueId), emptySet(),
+                0, false, false, false, false, emptyList(), emptyList(), emptyList(), emptySet())
+            var editable = true
+            var selected = TabBackground.GRAPHITE
+            val teams = mockk<JustTeamsGateway>()
+            every { teams.team(player.uniqueId) } returns team
+            every { teams.elevated(team, player.uniqueId) } answers { editable }
+            every { teams.canSetTabBackground(player, team.id) } answers { editable }
+            every { teams.tabClan(player) } answers { TabClan(team.id, "§#64E7D2TST", selected) }
+            every { teams.tabBackground(team.id) } answers { selected }
+            every { teams.loadTabBackground(player, team.id) } answers { CompletableFuture.completedFuture(selected) }
+            val saving = CompletableFuture<Boolean>()
+            every { teams.setTabBackground(player, team.id, TabBackground.CROWN) } returns saving
+            val runtime = mockk<PaperDialogRuntime>(relaxed = true)
+            lateinit var screen: PaperDialogScreen
+            every { runtime.willReturnAfterShow(player, any(), false) } returns true
+            every { runtime.openInFlow(any(), any(), any(), any(), any()) } answers { screen = secondArg() }
+            LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                val dialogs = TeamDialogs(runtime, Texts(plugin), teams, null, null, tasks, 2,
+                    mockk(relaxed = true), BudgetedTaskQueue(tasks), mockk(relaxed = true))
+                fun click(id: String) {
+                    screen.buttons.single { it.id.value == id }.onClick.handle(mockk())
+                    paper.performTicks(2)
+                }
+                dialogs.begin(player)
+                click("settings")
+                assertEquals(listOf("tag", "description", "public", "pvp", "glow", "background"),
+                    screen.buttons.map { it.id.value })
+                click("background")
+                assertEquals(2, screen.columns)
+                assertEquals("back", screen.exitButton?.id?.value)
+                assertEquals(TabBackground.entries.map { "bg_${it.key}" }, screen.buttons.map { it.id.value })
+                assertTrue(screen.buttons.all { it.width == 143 && "TST" in plain(it.label) })
+                assertEquals("bg_graphite", screen.buttons.single { '✔' in plain(it.label) }.id.value)
+                export(screen, "background")
+                click("bg_crown")
+                assertTrue(screen.buttons.isEmpty())
+                dialogs.begin(player)
+                selected = TabBackground.CROWN
+                saving.complete(true)
+                paper.performTicks(2)
+                assertEquals("arcjustteams.root", screen.id)
+                every { teams.tabClan(player) } throws IllegalStateException("Placeholder unavailable")
+                click("settings")
+                click("background")
+                assertEquals("bg_crown", screen.buttons.single { '✔' in plain(it.label) }.id.value)
+                assertTrue(screen.buttons.all { "TST" in plain(it.label) })
+                editable = false
+                click("bg_ember")
+                assertTrue(screen.buttons.isEmpty())
+                verify(exactly = 1) { teams.setTabBackground(any(), any(), any()) }
+                val fallback = TeamDialogLayout.forStatus(Status.DECLINED).backgroundLabel(
+                    TabClan(team.id, team.tag), selected, Component.text("Корона"), true)
+                assertEquals("✔ Корона", raw(fallback))
+            }
+        }
+    }
+
+    @Test
     fun `clan choices show how to start and preserve the actual parent`() {
         MockBukkitTestRuntime.open().use { paper ->
             val plugin = paper.createSimplePlugin("ClanChoices")
@@ -327,7 +392,8 @@ class TeamDialogsPresentationTest {
         assertTrue(screen.columns * (screen.buttons.maxOfOrNull { it.width } ?: 0) + 2 * (screen.columns - 1) <= 320)
         (screen.buttons + requireNotNull(screen.exitButton)).forEach { button ->
             val icons = button.label.iterable(ComponentIteratorType.DEPTH_FIRST).count { it.font()?.asString() == "arc:dialog_button_icons" }
-            assertEquals(if (button.id.value == "fill_end") 0 else 1, icons, "$name / ${button.id.value} icon")
+            assertEquals(if (button.id.value == "fill_end" || button.id.value.startsWith("bg_")) 0 else 1,
+                icons, "$name / ${button.id.value} icon")
             if (icons == 1) {
                 val parts = button.label.children()
                 val start = parts.takeWhile { it.font() != null || plain(it).isEmpty() }.sumOf(::advance)

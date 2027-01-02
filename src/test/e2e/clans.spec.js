@@ -128,5 +128,21 @@ test('A private clan keeps membership and permissions without repeating an invit
     }
     await checkNameplate(owner, member, true);
     await checkNameplate(member, owner, true);
+
+    const settings = await follow(owner, await open(owner, 'members'), 'settings', 'background');
+    const styles = await follow(owner, settings, 'background', 'bg_graphite');
+    assert.equal(buttons(styles).filter(b => b.action.id.split('/').pop().startsWith('bg_')).length, 8);
+    assert.match(JSON.stringify(button(styles, 'bg_graphite').label), /✔/);
+    const saved = await follow(owner, styles, 'bg_crown', 'bg_crown');
+    assert.match(JSON.stringify(button(saved, 'bg_crown').label), /✔/);
+    assert.match(JSON.stringify(saved.body), /Фон сохранён/);
+    const reopened = await follow(owner, await open(owner, 'members'), 'settings', 'background');
+    const fresh = await follow(owner, reopened, 'background', 'bg_crown');
+    assert.match(JSON.stringify(button(fresh, 'bg_crown').label), /✔/);
+    const removed = await follow(owner, fresh, 'bg_none', 'bg_none');
+    assert.match(JSON.stringify(button(removed, 'bg_none').label), /✔/);
+    assert.doesNotMatch(JSON.stringify(button(removed, 'bg_crown').label), /✔/);
+    const readOnly = await follow(member, await open(member, 'members'), 'settings', 'back');
+    assert.ok(!button(readOnly, 'background'), 'Member could change clan TAB backgrounds');
   } finally { member.bot.quit(); }
 });

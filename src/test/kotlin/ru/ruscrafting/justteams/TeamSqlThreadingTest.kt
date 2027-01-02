@@ -7,6 +7,7 @@ import io.mockk.unmockkStatic
 import me.angeschossen.lands.api.LandsIntegration
 import me.angeschossen.lands.api.applicationframework.util.ULID
 import me.angeschossen.lands.api.land.Land
+import me.clip.placeholderapi.PlaceholderAPI
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.OfflinePlayer
@@ -30,7 +31,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.logging.Logger
 import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +42,135 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TeamSqlThreadingTest {
+    @Test
+    fun `TAB shares one async read per visible clan and confirms edits only after native readback`() {
+        MockBukkitTestRuntime.open().use { paper ->
+            val plugin = paper.createSimplePlugin("ClanBackground")
+            val actor = paper.addPlayer("Leader")
+            val peer = paper.addPlayer("Peer")
+            val permissions = actor.addAttachment(plugin)
+            permissions.setPermission("arcjustteams.use", true)
+            val team = SqlNativeTeam(linkedSetOf(actor.uniqueId, peer.uniqueId))
+            val manager = SqlNativeTeamManager(team)
+            val nativePlugin = mockk<SqlNativePlugin> {
+                every { getTeamManager() } returns manager
+                every { getConfigManager() } returns manager
+                every { getTeamUpgradeManager() } returns Any()
+                every { getTeamBuffManager() } returns null
+            }
+            val pluginManager = mockk<PluginManager> { every { getPlugin("justTeams") } returns nativePlugin }
+            val first = SqlReadGate()
+            val readback = SqlReadGate()
+            mockkStatic(Bukkit::class, PlaceholderAPI::class)
+            try {
+                every { Bukkit.getPluginManager() } returns pluginManager
+                val tag = "%justteams_colored_tag%"
+                every { PlaceholderAPI.setPlaceholders(actor, tag) } returns ""
+                every { PlaceholderAPI.setPlaceholders(peer, tag) } returns "§aT"
+                LifecycleTaskScope(BukkitTaskScheduler(plugin)).use { tasks ->
+                    BudgetedTaskQueue(tasks).use { work ->
+                        BoundedAsyncExecutor("tab-clan").use { worker ->
+                            val teams = JustTeamsGateway(work, worker, mockk()) { _, _ -> null }
+                            val key = JustTeamsGateway.TAB_BACKGROUND
+                            team.custom[key] = "aurora"
+                            assertEquals(null, teams.tabClan(actor))
+                            assertEquals(TabBackground.GRAPHITE, teams.tabBackground(7))
+                            assertEquals(0, team.tabReads.get())
+                            team.delay.set(first)
+                            assertEquals(TabBackground.GRAPHITE, teams.tabClan(peer)?.background)
+                            assertTrue(first.entered.await(5, TimeUnit.SECONDS))
+                            val menu = teams.loadTabBackground(actor, 7)
+                            every { PlaceholderAPI.setPlaceholders(actor, tag) } returns "§aT"
+                            repeat(5) { teams.tabClan(actor); teams.tabClan(peer) }
+                            assertFalse(menu.isDone)
+                            first.release.countDown()
+                            assertEquals(TabBackground.AURORA, menu.get(5, TimeUnit.SECONDS))
+                            assertEquals(TabClan(7, "§aT", TabBackground.AURORA), teams.tabClan(actor))
+                            assertEquals(1, team.tabReads.get())
+
+                            fun save(id: Int = 7) = teams.setTabBackground(actor, id, TabBackground.EMBER)
+                            assertFalse(save(8).join())
+                            team.elevated = false
+                            assertFalse(teams.canSetTabBackground(actor, 7))
+                            assertFalse(save().join())
+                            team.elevated = true
+                            manager.tagsEnabled = false
+                            assertFalse(save().join())
+                            manager.tagsEnabled = true
+                            permissions.setPermission("arcjustteams.use", false)
+                            assertFalse(save().join())
+                            permissions.setPermission("arcjustteams.use", true)
+                            team.memberIds.remove(actor.uniqueId)
+                            assertFalse(save().join())
+                            team.memberIds.add(actor.uniqueId)
+                            assertEquals("aurora", team.custom[key])
+                            assertTrue(teams.canSetTabBackground(actor, 7))
+
+                            var ticks = 0
+                            tasks.runTimer(1, 1) { ticks++ }
+                            team.delay.set(readback)
+                            val saved = save()
+                            assertTrue(readback.entered.await(5, TimeUnit.SECONDS))
+                            paper.performTicks(5)
+                            assertEquals(5, ticks)
+                            assertFalse(saved.isDone)
+                            assertFalse(save().join())
+                            assertEquals(TabBackground.AURORA, teams.tabClan(peer)?.background)
+                            readback.release.countDown()
+                            assertTrue(saved.get(5, TimeUnit.SECONDS))
+                            assertEquals("ember", team.custom[key])
+                            assertEquals(TabBackground.EMBER, teams.tabClan(peer)?.background)
+                            assertEquals(2, team.tabReads.get())
+                            team.acknowledgeOnly = true
+                            assertFalse(teams.setTabBackground(actor, 7, TabBackground.GRAPHITE).get(5, TimeUnit.SECONDS))
+                            assertEquals(TabBackground.EMBER, teams.tabBackground(7))
+                            team.custom[key] = "none" // A change made on the other server.
+                            assertEquals(TabBackground.NONE, teams.loadTabBackground(actor, 7).get(5, TimeUnit.SECONDS))
+                            assertEquals(TabBackground.NONE, teams.tabClan(peer)?.background)
+                        }
+                    }
+                }
+            } finally {
+                first.release.countDown()
+                readback.release.countDown()
+                unmockkStatic(Bukkit::class, PlaceholderAPI::class)
+            }
+        }
+    }
+
+    @Test
+    fun `TAB refreshes an active clan after ten seconds and a late read cannot replace a save`() {
+        var now = 0L
+        BoundedAsyncExecutor("tab-expiry", threads = 2).use { worker ->
+            val backgrounds = TeamTabBackgrounds(worker, Logger.getAnonymousLogger()) { now }
+            assertEquals(TabBackground.GRAPHITE, backgrounds.reload(7) { TabBackground.GRAPHITE }.get(5, TimeUnit.SECONDS))
+            val reads = AtomicInteger()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            fun capture() = backgrounds.capture(7) {
+                reads.incrementAndGet()
+                entered.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                TabBackground.LAUREL
+            }
+            try {
+                repeat(9) { now += 1_000_000_000L; capture() }
+                assertEquals(0, reads.get())
+                now += 1_000_000_000L
+                assertEquals(TabBackground.GRAPHITE, capture())
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val oldRead = backgrounds.reload(7) { error("Expected to reuse in-flight read") }
+                assertTrue(backgrounds.save(7) { TabBackground.EMBER }.get(5, TimeUnit.SECONDS))
+                release.countDown()
+                oldRead.get(5, TimeUnit.SECONDS)
+                assertEquals(TabBackground.EMBER, capture())
+                assertEquals(1, reads.get())
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
     @Test
     fun `join rechecks the native target mode capacity and rights before dispatch and reads only its requests`() {
         MockBukkitTestRuntime.open().use { paper ->
@@ -346,6 +478,8 @@ open class SqlNativePlugin : JavaPlugin() {
 }
 
 class SqlNativeTeamManager(private val team: SqlNativeTeam) {
+    var tagsEnabled = true
+    fun isTeamTagEnabled(): Boolean { assertTrue(Bukkit.isPrimaryThread()); return tagsEnabled }
     val joins = mutableListOf<String>()
     fun getTeamByName(name: String): SqlNativeTeam? {
         assertFalse(Bukkit.isPrimaryThread())
@@ -371,6 +505,10 @@ class SqlNativeTeamManager(private val team: SqlNativeTeam) {
 }
 
 class SqlNativeTeam(val memberIds: MutableSet<UUID>) {
+    var elevated = true
+    var acknowledgeOnly = false
+    val tabReads = AtomicInteger()
+    fun hasElevatedPermissions(id: UUID): Boolean { assertTrue(Bukkit.isPrimaryThread()); return elevated && isMember(id) }
     var open = true
     val joinRequests = mutableListOf<UUID>()
     val delay = AtomicReference<SqlReadGate?>()
@@ -390,11 +528,17 @@ class SqlNativeTeam(val memberIds: MutableSet<UUID>) {
     }
     fun getCustomData(key: String): Optional<String> {
         if (!dialogIo) assertFalse(Bukkit.isPrimaryThread())
+        if (key == JustTeamsGateway.TAB_BACKGROUND) tabReads.incrementAndGet()
         val value = custom[key]
         if (!dialogIo) delay.getAndSet(null)?.pause()
         return Optional.ofNullable(value)
     }
-    fun setCustomData(key: String, value: String): Boolean { custom[key] = value; return true }
+    fun setCustomData(key: String, value: Any): Boolean = error("Expected native String overload for $key and $value")
+    fun setCustomData(key: String, value: String): Boolean {
+        if (!dialogIo) assertFalse(Bukkit.isPrimaryThread())
+        if (!acknowledgeOnly) custom[key] = value
+        return true
+    }
 }
 
 class SqlNativeMember(private val id: UUID) {
